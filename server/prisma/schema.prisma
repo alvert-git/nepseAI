@@ -1,0 +1,105 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String          @id @default(cuid())
+  email            String          @unique
+  passwordHash     String
+  name             String
+  pinHash          String?
+  geminiApiKey     String?
+  geminiModel      String          @default("gemini-3.8-flash")
+  shortTermCgtRate Float           @default(0.05)
+  longTermCgtRate  Float           @default(0.0375)
+  isInstitutional  Boolean         @default(false)
+  dpCharge         Float           @default(25)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  holdings         HoldingLot[]
+  pushDevices      PushDevice[]
+  alertLogs        PriceAlertLog[]
+}
+
+model HoldingLot {
+  id               String          @id @default(cuid())
+  userId           String
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  symbol           String
+  companyName      String?
+  sector           String?
+  units            Int
+  buyPrice         Float
+  purchaseDate     DateTime        @default(now())
+  targetSellPrice  Float
+  stopLossPrice    Float?
+  notes            String?
+  alertEnabled     Boolean         @default(true)
+  lastAlertedPrice Float?
+  lastAlertedAt    DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  alertLogs        PriceAlertLog[]
+
+  @@index([userId, symbol])
+}
+
+model PushDevice {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expoPushToken String
+  platform      String   @default("android")
+  deviceName    String?
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, expoPushToken])
+}
+
+model PriceAlertLog {
+  id             String      @id @default(cuid())
+  userId         String
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  holdingLotId   String?
+  holdingLot     HoldingLot? @relation(fields: [holdingLotId], references: [id], onDelete: SetNull)
+  symbol         String
+  targetPrice    Float
+  triggeredPrice Float
+  message        String
+  pushSent       Boolean     @default(false)
+  read           Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model MarketQuoteCache {
+  symbol        String   @id
+  companyName   String
+  sector        String?
+  ltp           Float
+  previousClose Float
+  openPrice     Float?
+  highPrice     Float?
+  lowPrice      Float?
+  volume        Float?
+  turnover      Float?
+  percentChange Float    @default(0)
+  week52High    Float?
+  week52Low     Float?
+  source        String   @default("nepse")
+  updatedAt     DateTime @updatedAt
+}
+
+model MarketMetaCache {
+  key       String   @id
+  payload   Json
+  updatedAt DateTime @updatedAt
+}
