@@ -103,3 +103,44 @@ model MarketMetaCache {
   payload   Json
   updatedAt DateTime @updatedAt
 }
+
+model Security {
+  symbol          String    @id
+  name            String
+  nepseId         Int?
+  instrumentType  String?
+  historySyncedAt DateTime?
+  updatedAt       DateTime  @updatedAt
+}
+
+/// One row per share per trading day, exactly as published by NEPSE (not adjusted for bonus/rights).
+model DailyPrice {
+  symbol    String
+  date      DateTime @db.Date
+  open      Float
+  high      Float
+  low       Float
+  close     Float
+  prevClose Float?
+  volume    Float
+  turnover  Float
+  trades    Int      @default(0)
+
+  @@id([symbol, date])
+  @@index([date])
+}
+
+model ShareSignal {
+  symbol    String
+  date      DateTime @db.Date
+  action    String
+  score     Int
+  close     Float
+  liquid    Boolean
+  details   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([symbol, date])
+  @@index([date, action])
+}

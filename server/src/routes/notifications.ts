@@ -91,6 +91,8 @@ router.post('/test-push', async (req: AuthenticatedRequest, res) => {
     devices.map((d) => ({
       to: d.expoPushToken,
       sound: 'default',
+      channelId: 'price-alerts',
+      priority: 'high',
       title: 'NepseAI Test Alert',
       body: 'Price target alerts are active for your NEPSE portfolio!',
       data: { test: true },

@@ -42,7 +42,61 @@ export interface PortfolioAiStrategy {
 const DISCLAIMER =
   'Educational AI insight based on your portfolio, NEPSE market snapshot, and public news—not SEBI/SEBON-registered financial advice.';
 
-const FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
+const FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+
+/** Models Google has retired; saved user settings may still name them. */
+const RETIRED_MODELS = /^gemini-(1|2)\./;
+const RETRY_DELAYS_MS = [1500, 4000];
+
+function errorStatus(err: unknown): number | null {
+  const status = Number((err as { status?: unknown })?.status);
+  if (status) return status;
+  const match = /"code":\s*(\d{3})/.exec((err as Error)?.message || '');
+  return match ? Number(match[1]) : null;
+}
+
+const isTemporary = (status: number | null) => status === 500 || status === 503 || status === 504;
+
+/** Tries each model in turn; when a model is only busy, the whole list is retried after a pause. */
+export async function runWithModelFallback<T>(
+  preferredModel: string,
+  call: (model: string) => Promise<T>,
+  delaysMs: number[] = RETRY_DELAYS_MS,
+): Promise<{ data: T; modelUsed: string }> {
+  let candidates = Array.from(new Set([preferredModel, ...FALLBACK_MODELS])).filter(
+    (model) => !RETIRED_MODELS.test(model),
+  );
+  const statuses: Array<number | null> = [];
+  for (let round = 0; candidates.length > 0; round += 1) {
+    const busy: string[] = [];
+    for (const model of candidates) {
+      try {
+        const data = await call(model);
+        log.info('Gemini response parsed successfully', { model });
+        return { data, modelUsed: model };
+      } catch (err) {
+        const status = errorStatus(err);
+        statuses.push(status);
+        log.warn(`Gemini model ${model} failed`, { model, status, round, error: err as Error });
+        if (isTemporary(status)) busy.push(model);
+      }
+    }
+    if (round >= delaysMs.length) break;
+    candidates = busy;
+    if (busy.length) await new Promise((resolve) => setTimeout(resolve, delaysMs[round]));
+  }
+
+  if (statuses.some(isTemporary)) {
+    throw new Error('Gemini is very busy right now. Please try again in a few minutes.');
+  }
+  if (statuses.includes(429)) {
+    throw new Error('Your Gemini usage limit has been reached. Please try again later.');
+  }
+  if (statuses.some((s) => s === 400 || s === 401 || s === 403)) {
+    throw new Error('Gemini rejected the request. Check your Gemini API key in Settings.');
+  }
+  throw new Error('Gemini could not complete the analysis. Please try again.');
+}
 
 async function generateJsonWithGemini<T>(params: {
   apiKey: string;
@@ -50,39 +104,20 @@ async function generateJsonWithGemini<T>(params: {
   prompt: string;
 }): Promise<{ data: T; modelUsed: string }> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey });
-  const candidates = Array.from(
-    new Set([params.preferredModel || env.defaultGeminiModel, ...FALLBACK_MODELS]),
-  );
-
-  let lastError: Error | null = null;
-  for (const model of candidates) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: params.prompt,
-        config: {
-          responseMimeType: 'application/json',
-          temperature: 0.3,
-        },
-      });
-      const rawText = (response.text || '').trim();
-      const cleaned = rawText
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/```$/i, '')
-        .trim();
-      const parsed = JSON.parse(cleaned) as T;
-      log.info('Gemini response parsed successfully', { model });
-      return { data: parsed, modelUsed: model };
-    } catch (err) {
-      lastError = err as Error;
-      log.warn(`Gemini model ${model} failed`, { model, error: lastError });
-    }
-  }
-
-  throw new Error(
-    `Gemini AI request failed across models (${candidates.join(', ')}): ${lastError?.message || 'Unknown error'}`,
-  );
+  return runWithModelFallback(params.preferredModel || env.defaultGeminiModel, async (model) => {
+    const response = await ai.models.generateContent({
+      model,
+      contents: params.prompt,
+      config: { responseMimeType: 'application/json' },
+    });
+    const cleaned = (response.text || '')
+      .trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    return JSON.parse(cleaned) as T;
+  });
 }
 
 export async function analyzeShareWithGemini(params: {

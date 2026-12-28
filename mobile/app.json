@@ -12,7 +12,10 @@
     },
     "android": {
       "package": "com.nepseai.app",
-      "permissions": ["POST_NOTIFICATIONS"],
+      "googleServicesFile": "./google-services.json",
+      "permissions": [
+        "POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#0B1220",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -25,7 +28,8 @@
       [
         "expo-notifications",
         {
-          "color": "#10B981"
+          "color": "#10B981",
+          "defaultChannel": "price-alerts"
         }
       ],
       [
@@ -35,10 +39,17 @@
             "usesCleartextTraffic": true
           }
         }
-      ]
+      ],
+      "expo-font"
     ],
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "7fc04404-5b25-4cfb-8dfc-132672cfe1f4"
+      }
+    },
+    "owner": "albert123hqwe"
   }
 }

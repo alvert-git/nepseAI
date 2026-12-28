@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "480549771667",
+    "project_id": "nepseai-f6851",
+    "storage_bucket": "nepseai-f6851.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:480549771667:android:40b4e58bc838bb0a1b7066",
+        "android_client_info": {
+          "package_name": "com.nepseai.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDXoPmyWpPCmOauVYSIgXyh7rqustc7JiU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

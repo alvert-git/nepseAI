@@ -139,6 +139,8 @@ export async function runPriceAlertCheck(options: {
         .map((d) => ({
           to: d.expoPushToken,
           sound: 'default',
+          channelId: 'price-alerts',
+          priority: 'high',
           title: `Target Reached: ${lot.symbol}`,
           body: message,
           data: { symbol: lot.symbol, ltp: quote.ltp, targetPrice: lot.targetSellPrice },

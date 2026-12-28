@@ -1,6 +1,7 @@
 import { env } from './config/env';
 import { createApp } from './app';
 import { startAlertScheduler } from './services/alertWorker';
+import { startPriceHistoryScheduler } from './services/priceHistoryService';
 import { prisma } from './db/prisma';
 import { createLogger } from './utils/logger';
 
@@ -19,6 +20,7 @@ async function bootstrap() {
   }
 
   startAlertScheduler();
+  startPriceHistoryScheduler();
 
   app.listen(env.port, '0.0.0.0', () => {
     log.info(`NepseAI backend listening on http://0.0.0.0:${env.port}`, {
