@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { AiAdvisorScreen } from './src/screens/AiAdvisorScreen';
 import { AlertsScreen } from './src/screens/AlertsScreen';
+import { HistoryScreen } from './src/screens/HistoryScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import {
   PortfolioScreen,
@@ -53,6 +54,7 @@ function PortfolioStackNavigator() {
         component={ShareDetailScreen}
         options={{ title: 'Share Details' }}
       />
+      <Stack.Screen name="History" component={HistoryScreen} options={{ title: 'Sales & Dividends' }} />
     </Stack.Navigator>
   );
 }

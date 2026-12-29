@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -10,18 +10,20 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import type { RouteProp } from '@react-navigation/native';
+import { useFocusEffect, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import { COLORS } from '../theme';
 import type {
   CompanyIntel,
   CompanyNewsItem,
-  ShareAiRecommendation,
+  ShareAdvice,
   ShareSummary,
 } from '../types';
 import { formatPct, formatRs } from '../utils/format';
+import { AdviceCard } from './AdviceCard';
 import type { PortfolioStackParamList } from './PortfolioScreen';
+import { RecordModal } from './RecordModal';
 
 interface Props {
   route: RouteProp<PortfolioStackParamList, 'ShareDetail'>;
@@ -34,12 +36,15 @@ export function ShareDetailScreen({ route, navigation }: Props) {
   const { symbol } = route.params;
   const [share, setShare] = useState<ShareSummary | null>(null);
   const [intel, setIntel] = useState<CompanyIntel | null>(null);
-  const [aiAdvice, setAiAdvice] = useState<ShareAiRecommendation | null>(null);
+  const [advice, setAdvice] = useState<ShareAdvice | null>(null);
+  const [adviceError, setAdviceError] = useState<string | null>(null);
+  const [adviceLoading, setAdviceLoading] = useState(true);
+  const [recording, setRecording] = useState<'SALE' | 'DIVIDEND' | null>(null);
   const [activeTab, setActiveTab] = useState<IntelTab>('ALL');
   const [loading, setLoading] = useState(true);
-  const [aiLoading, setAiLoading] = useState(false);
   const [editingLotId, setEditingLotId] = useState<string | null>(null);
   const [newTargetInput, setNewTargetInput] = useState('');
+  const [newStopInput, setNewStopInput] = useState('');
 
   const loadAll = useCallback(
     async (refresh = false) => {
@@ -59,22 +64,25 @@ export function ShareDetailScreen({ route, navigation }: Props) {
     [symbol],
   );
 
-  useEffect(() => {
-    navigation.setOptions({ title: `${symbol} Details` });
-    loadAll(false);
-  }, [loadAll, navigation, symbol]);
-
-  const askGemini = async () => {
+  const loadAdvice = useCallback(async () => {
+    setAdviceLoading(true);
     try {
-      setAiLoading(true);
-      const res = await api.analyzeShare(symbol);
-      setAiAdvice(res);
+      setAdvice(await api.getShareAdvice(symbol));
+      setAdviceError(null);
     } catch (err) {
-      Alert.alert('Gemini AI Error', (err as Error).message);
+      setAdviceError((err as Error).message);
     } finally {
-      setAiLoading(false);
+      setAdviceLoading(false);
     }
-  };
+  }, [symbol]);
+
+  useFocusEffect(
+    useCallback(() => {
+      navigation.setOptions({ title: `${symbol} Details` });
+      loadAll(false);
+      loadAdvice();
+    }, [loadAdvice, loadAll, navigation, symbol]),
+  );
 
   const saveTargetPrice = async (lotId: string) => {
     const val = Number(newTargetInput);
@@ -82,10 +90,15 @@ export function ShareDetailScreen({ route, navigation }: Props) {
       Alert.alert('Invalid Price', 'Enter a positive target selling price.');
       return;
     }
+    const stop = newStopInput.trim() ? Number(newStopInput) : null;
+    if (stop !== null && !(stop > 0 && stop < val)) {
+      Alert.alert('Invalid Price', 'The stop-loss must be below your target. Leave it empty for none.');
+      return;
+    }
     try {
-      await api.updateLot(lotId, { targetSellPrice: val });
+      await api.updateLot(lotId, { targetSellPrice: val, stopLossPrice: stop });
       setEditingLotId(null);
-      await loadAll(false);
+      await Promise.all([loadAll(false), loadAdvice()]);
     } catch (err) {
       Alert.alert('Update Failed', (err as Error).message);
     }
@@ -130,13 +143,6 @@ export function ShareDetailScreen({ route, navigation }: Props) {
     activeTab === 'ALL'
       ? allItems
       : allItems.filter((i) => i.category === activeTab);
-
-  const actionColor =
-    aiAdvice?.action === 'SELL'
-      ? COLORS.danger
-      : aiAdvice?.action === 'PARTIAL_SELL'
-        ? COLORS.gold
-        : COLORS.primary;
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
@@ -183,73 +189,32 @@ export function ShareDetailScreen({ route, navigation }: Props) {
         </View>
       </View>
 
-      {/* Gemini AI Sell/Hold Advisor */}
-      <View style={styles.card}>
-        <View style={styles.rowBetween}>
-          <Text style={styles.sectionTitle}>Gemini AI Sell/Hold Advisor</Text>
-          <TouchableOpacity
-            style={styles.aiBtn}
-            onPress={askGemini}
-            disabled={aiLoading}
-          >
-            {aiLoading ? (
-              <ActivityIndicator color="#fff" size="small" />
-            ) : (
-              <Text style={styles.aiBtnText}>
-                {aiAdvice ? 'Re-Analyze' : 'Analyze Now'}
-              </Text>
-            )}
-          </TouchableOpacity>
-        </View>
+      <AdviceCard advice={advice} error={adviceError} loading={adviceLoading} onRefresh={loadAdvice} />
 
-        {aiAdvice ? (
-          <View style={{ marginTop: 12 }}>
-            <View style={styles.aiHeaderRow}>
-              <View style={[styles.badge, { backgroundColor: `${actionColor}22` }]}>
-                <Text style={[styles.badgeText, { color: actionColor }]}>
-                  {aiAdvice.action} ({aiAdvice.confidence})
-                </Text>
-              </View>
-              {aiAdvice.suggestedSellPriceMin && aiAdvice.suggestedSellPriceMax ? (
-                <Text style={styles.suggestedPrice}>
-                  Target: Rs. {aiAdvice.suggestedSellPriceMin} – {aiAdvice.suggestedSellPriceMax}
-                </Text>
-              ) : null}
-            </View>
-
-            <Text style={styles.aiHeadline}>{aiAdvice.headline}</Text>
-            <Text style={styles.aiSubHeader}>Key Reasoning</Text>
-            {aiAdvice.reasoning.map((r, idx) => (
-              <Text key={idx} style={styles.bullet}>
-                • {r}
-              </Text>
-            ))}
-
-            {aiAdvice.newsImpactSummary ? (
-              <>
-                <Text style={styles.aiSubHeader}>News &amp; Events Impact</Text>
-                <Text style={styles.bodyText}>{aiAdvice.newsImpactSummary}</Text>
-              </>
-            ) : null}
-
-            {aiAdvice.taxOptimizationTip ? (
-              <View style={styles.taxTipBox}>
-                <Text style={styles.taxTipText}>
-                  Tax Tip: {aiAdvice.taxOptimizationTip}
-                </Text>
-              </View>
-            ) : null}
-
-            <Text style={styles.disclaimer}>
-              Model: {aiAdvice.modelUsed} • {aiAdvice.disclaimer}
-            </Text>
-          </View>
-        ) : (
-          <Text style={styles.mutedNote}>
-            Tap &quot;Analyze Now&quot; to let Gemini evaluate your buy price, CGT holding period, target price, and latest {symbol} news/announcements.
-          </Text>
-        )}
+      <View style={styles.recordRow}>
+        <TouchableOpacity style={styles.recordBtn} onPress={() => setRecording('SALE')}>
+          <Text style={styles.recordText}>Record sale</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.recordBtn} onPress={() => setRecording('DIVIDEND')}>
+          <Text style={styles.recordText}>Record dividend</Text>
+        </TouchableOpacity>
       </View>
+      {recording ? (
+        <RecordModal
+          mode={recording}
+          symbol={symbol}
+          maxUnits={share.totalUnits}
+          price={share.ltp}
+          suggestedUnits={advice?.suggestedUnits}
+          onClose={() => setRecording(null)}
+          onSaved={() => {
+            const wasSale = recording === 'SALE';
+            setRecording(null);
+            // The portfolio reloads itself, which also covers having sold every unit.
+            if (wasSale) navigation.goBack();
+          }}
+        />
+      ) : null}
 
       {/* Lots & NEPSE Fee/Tax Breakdown */}
       <View style={styles.card}>
@@ -258,7 +223,11 @@ export function ShareDetailScreen({ route, navigation }: Props) {
           <View key={lot.id} style={styles.lotBox}>
             <View style={styles.rowBetween}>
               <Text style={styles.lotTitle}>
-                {lot.units} kitta @ {formatRs(lot.buyPrice)}
+                {lot.units} kitta{' '}
+                {lot.acquisitionType === 'BONUS' ? 'bonus' : `@ ${formatRs(lot.buyPrice)}`}
+                {lot.acquisitionType === 'IPO' || lot.acquisitionType === 'RIGHT'
+                  ? ` (${lot.acquisitionType === 'IPO' ? 'IPO' : 'right share'})`
+                  : ''}
               </Text>
               <Text style={styles.cgtTag}>
                 {lot.valuation.holdingDays}d •{' '}
@@ -274,6 +243,9 @@ export function ShareDetailScreen({ route, navigation }: Props) {
               Sell Target: {formatRs(lot.targetSellPrice)} (Est. Net Profit at target:{' '}
               {formatRs(lot.targetValuation.netProfitLoss, true)})
             </Text>
+            <Text style={styles.lotMeta}>
+              Stop-loss: {lot.stopLossPrice ? formatRs(lot.stopLossPrice) : 'not set'}
+            </Text>
 
             {editingLotId === lot.id ? (
               <View style={styles.editRow}>
@@ -282,7 +254,15 @@ export function ShareDetailScreen({ route, navigation }: Props) {
                   value={newTargetInput}
                   onChangeText={setNewTargetInput}
                   keyboardType="decimal-pad"
-                  placeholder="New target Rs."
+                  placeholder="Target Rs."
+                  placeholderTextColor={COLORS.textMuted}
+                />
+                <TextInput
+                  style={styles.editInput}
+                  value={newStopInput}
+                  onChangeText={setNewStopInput}
+                  keyboardType="decimal-pad"
+                  placeholder="Stop-loss Rs."
                   placeholderTextColor={COLORS.textMuted}
                 />
                 <TouchableOpacity
@@ -304,9 +284,10 @@ export function ShareDetailScreen({ route, navigation }: Props) {
                   onPress={() => {
                     setEditingLotId(lot.id);
                     setNewTargetInput(String(lot.targetSellPrice));
+                    setNewStopInput(lot.stopLossPrice ? String(lot.stopLossPrice) : '');
                   }}
                 >
-                  <Text style={styles.linkAction}>Edit Target Price</Text>
+                  <Text style={styles.linkAction}>Edit target and stop-loss</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => removeLot(lot.id)}>
                   <Text style={[styles.linkAction, { color: COLORS.danger }]}>
@@ -425,6 +406,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  recordRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  recordBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  recordText: { color: COLORS.primary, fontWeight: '700', fontSize: 14 },
   symbol: { color: COLORS.text, fontSize: 22, fontWeight: '800' },
   companyName: { color: COLORS.textMuted, fontSize: 13, marginTop: 2 },
   ltp: { color: COLORS.text, fontSize: 22, fontWeight: '800' },
@@ -433,23 +424,6 @@ const styles = StyleSheet.create({
   metricLabel: { color: COLORS.textMuted, fontSize: 11 },
   metricValue: { color: COLORS.text, fontSize: 13, fontWeight: '700', marginTop: 2 },
   sectionTitle: { color: COLORS.text, fontSize: 16, fontWeight: '700' },
-  aiBtn: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  aiBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
-  aiHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  badgeText: { fontWeight: '800', fontSize: 12 },
-  suggestedPrice: { color: COLORS.gold, fontWeight: '700', fontSize: 13 },
-  aiHeadline: { color: COLORS.text, fontSize: 15, fontWeight: '700', marginBottom: 6 },
   aiSubHeader: {
     color: COLORS.accent,
     fontSize: 12,
@@ -458,16 +432,6 @@ const styles = StyleSheet.create({
     marginBottom: 4,
     textTransform: 'uppercase',
   },
-  bullet: { color: COLORS.text, fontSize: 13, lineHeight: 19, marginBottom: 3 },
-  bodyText: { color: COLORS.text, fontSize: 13, lineHeight: 19 },
-  taxTipBox: {
-    backgroundColor: COLORS.accentBg,
-    padding: 10,
-    borderRadius: 10,
-    marginTop: 10,
-  },
-  taxTipText: { color: COLORS.accent, fontSize: 12, lineHeight: 18 },
-  disclaimer: { color: COLORS.textMuted, fontSize: 11, marginTop: 10 },
   mutedNote: { color: COLORS.textMuted, fontSize: 13, marginTop: 8, lineHeight: 19 },
   lotBox: {
     backgroundColor: COLORS.bg,

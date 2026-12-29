@@ -18,6 +18,15 @@ export interface CompanyNewsItem {
   url: string;
 }
 
+export interface CompanyFundamentals {
+  sector: string | null;
+  eps: number | null;
+  epsPeriod: string | null;
+  peRatio: number | null;
+  bookValue: number | null;
+  pbv: number | null;
+}
+
 export interface CompanyIntel {
   symbol: string;
   news: CompanyNewsItem[];
@@ -30,6 +39,7 @@ export interface CompanyIntel {
     totalDividendPct: string | null;
     bookCloseDate: string | null;
   }>;
+  fundamentals: CompanyFundamentals | null;
   fetchedAt: string;
   sources: string[];
 }
@@ -75,142 +85,145 @@ function classifyCategory(text: string): NewsCategory {
   return 'NEWS';
 }
 
+const SHARESANSAR = 'https://www.sharesansar.com';
+
+/** One row of ShareSansar's news, event or announcement list. Titles arrive as an HTML link. */
+export function parseListRow(
+  symbol: string,
+  row: { title?: string; published_date?: string | null },
+  fallback: NewsCategory,
+): CompanyNewsItem | null {
+  const anchor = cheerio.load(row.title || '')('a').first();
+  const title = anchor.text().replace(/\s+/g, ' ').trim();
+  const url = anchor.attr('href') || '';
+  if (!title || !url.startsWith(`${SHARESANSAR}/`)) return null;
+  const publishedAt = row.published_date || null;
+  return {
+    id: makeId(`ss-${symbol}`, title, publishedAt),
+    symbol,
+    category: fallback === 'NEWS' ? classifyCategory(title) : fallback,
+    title,
+    summary: title,
+    publishedAt,
+    source: 'ShareSansar',
+    url,
+  };
+}
+
+const toPct = (value: string | null | undefined) => (value ? `${Number(value) || 0}%` : null);
+
+/** The company page loads its lists separately, using the company number and page token it contains. */
 async function fetchShareSansarCompany(symbol: string): Promise<Partial<CompanyIntel>> {
-  const upper = symbol.toUpperCase();
-  const url = `https://www.sharesansar.com/company/${encodeURIComponent(upper)}`;
-  const news: CompanyNewsItem[] = [];
-  const events: CompanyNewsItem[] = [];
-  const announcements: CompanyNewsItem[] = [];
-  const dividends: CompanyIntel['dividends'] = [];
-
   try {
-    const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(12000) });
-    if (!res.ok) return {};
-    const html = await res.text();
-    const $ = cheerio.load(html);
-
-    // ShareSansar company news & announcements links
-    $('a[href*="/newsdetail/"], a[href*="/announcement/"], .news-list li, table tbody tr').each(
-      (_i, el) => {
-        const $el = $(el);
-        const anchor = $el.is('a') ? $el : $el.find('a').first();
-        const href = anchor.attr('href');
-        const rawTitle = anchor.text().replace(/\s+/g, ' ').trim();
-        if (!href || rawTitle.length < 10) return;
-
-        const fullUrl = href.startsWith('http')
-          ? href
-          : `https://www.sharesansar.com${href.startsWith('/') ? '' : '/'}${href}`;
-
-        const parentText = $el.text().replace(/\s+/g, ' ').trim();
-        const dateMatch = parentText.match(/\b(20\d{2}-\d{2}-\d{2}|[A-Z][a-z]{2}\s+\d{1,2},\s+20\d{2})\b/);
-        const publishedAt = dateMatch ? dateMatch[1] : null;
-        const category = href.includes('announcement')
-          ? 'ANNOUNCEMENT'
-          : classifyCategory(rawTitle);
-
-        const item: CompanyNewsItem = {
-          id: makeId(`ss-${upper}`, rawTitle, publishedAt),
-          symbol: upper,
-          category,
-          title: rawTitle,
-          summary: rawTitle,
-          publishedAt,
-          source: 'ShareSansar',
-          url: fullUrl,
-        };
-
-        if (category === 'EVENT') events.push(item);
-        else if (category === 'ANNOUNCEMENT') announcements.push(item);
-        else news.push(item);
-      },
-    );
-
-    // Parse dividend history table if present
-    $('table').each((_ti, table) => {
-      const headerText = $(table).find('thead, tr').first().text().toLowerCase();
-      if (!headerText.includes('bonus') || !headerText.includes('cash')) return;
-
-      $(table)
-        .find('tbody tr')
-        .slice(0, 8)
-        .each((_ri, row) => {
-          const cols = $(row)
-            .find('td')
-            .map((_ci, td) => $(td).text().replace(/\s+/g, ' ').trim())
-            .get();
-          if (cols.length >= 4) {
-            dividends.push({
-              fiscalYear: cols[0] || '-',
-              bonusSharePct: cols[1] || null,
-              cashDividendPct: cols[2] || null,
-              totalDividendPct: cols[3] || null,
-              bookCloseDate: cols[4] || null,
-            });
-          }
-        });
+    const page = await fetch(`${SHARESANSAR}/company/${encodeURIComponent(symbol.toLowerCase())}`, {
+      headers: HEADERS,
+      signal: AbortSignal.timeout(12000),
     });
+    if (!page.ok) return {};
+    const html = await page.text();
+    const token = /name="_token" content="([^"]+)"/.exec(html)?.[1];
+    const company = /id="companyid"[^>]*>\s*(\d+)/.exec(html)?.[1];
+    if (!token || !company) return {};
+    const cookie = page.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 
-    return { news, events, announcements, dividends, sources: ['ShareSansar'] };
+    const list = async (path: string, length: number): Promise<any[] | null> => {
+      try {
+        const res = await fetch(`${SHARESANSAR}/${path}`, {
+          method: 'POST',
+          headers: { ...HEADERS, 'X-CSRF-Token': token, 'X-Requested-With': 'XMLHttpRequest', Cookie: cookie },
+          body: new URLSearchParams({ draw: '1', start: '0', length: String(length), company }),
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as { data?: any[] };
+        return Array.isArray(json.data) ? json.data : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const [news, events, announcements, dividends] = await Promise.all([
+      list('company-news', 10),
+      list('company-events', 10),
+      list('company-announcements', 10),
+      list('company-dividend', 8),
+    ]);
+    if (!news && !events && !announcements) return {};
+    const items = (rows: any[] | null, category: NewsCategory) =>
+      (rows || [])
+        .map((row) => parseListRow(symbol, row, category))
+        .filter((item): item is CompanyNewsItem => item !== null);
+    const newsItems = items(news, 'NEWS');
+
+    return {
+      news: newsItems.filter((i) => i.category === 'NEWS'),
+      events: [...items(events, 'EVENT'), ...newsItems.filter((i) => i.category === 'EVENT')],
+      announcements: [
+        ...items(announcements, 'ANNOUNCEMENT'),
+        ...newsItems.filter((i) => i.category === 'ANNOUNCEMENT'),
+      ],
+      dividends: (dividends || []).map((d) => ({
+        fiscalYear: d.year || '-',
+        bonusSharePct: toPct(d.bonus_share),
+        cashDividendPct: toPct(d.cash_dividend),
+        totalDividendPct: toPct(d.total_dividend),
+        bookCloseDate: d.bookclose_date || null,
+      })),
+      sources: ['ShareSansar'],
+    };
   } catch (err) {
-    console.warn(`[nepseNewsService] ShareSansar fetch failed for ${upper}:`, (err as Error).message);
+    log.warn('ShareSansar fetch failed', { symbol, error: err as Error });
     return {};
   }
 }
 
-async function fetchMeroLaganiCompany(symbol: string): Promise<Partial<CompanyIntel>> {
-  const upper = symbol.toUpperCase();
-  const url = `https://merolagani.com/CompanyDetail.aspx?symbol=${encodeURIComponent(upper)}`;
-  const news: CompanyNewsItem[] = [];
-  const events: CompanyNewsItem[] = [];
-  const announcements: CompanyNewsItem[] = [];
+export function parseFundamentals(html: string): CompanyFundamentals | null {
+  const $ = cheerio.load(html);
+  const cells = new Map<string, string>();
+  $('#accordion tr').each((_i, row) => {
+    const label = $(row).find('th').first().text().replace(/\s+/g, ' ').trim();
+    const value = $(row).find('td').first().text().replace(/\s+/g, ' ').trim();
+    if (label && value && !cells.has(label)) cells.set(label, value);
+  });
+  const num = (label: string) => {
+    const match = /^-?[\d,]+(\.\d+)?/.exec(cells.get(label) || '');
+    return match ? Number(match[0].replace(/,/g, '')) : null;
+  };
+  const result = {
+    sector: cells.get('Sector') || null,
+    eps: num('EPS'),
+    epsPeriod: /\((.+?)\)/.exec(cells.get('EPS') || '')?.[1] ?? null,
+    peRatio: num('P/E Ratio'),
+    bookValue: num('Book Value'),
+    pbv: num('PBV'),
+  };
+  return result.eps === null && result.bookValue === null ? null : result;
+}
 
+async function fetchFundamentals(symbol: string): Promise<CompanyFundamentals | null> {
+  try {
+    const res = await fetch(
+      `https://merolagani.com/CompanyDetail.aspx?symbol=${encodeURIComponent(symbol)}`,
+      { headers: HEADERS, signal: AbortSignal.timeout(12000) },
+    );
+    return res.ok ? parseFundamentals(await res.text()) : null;
+  } catch (err) {
+    log.warn('MeroLagani company figures failed', { symbol, error: err as Error });
+    return null;
+  }
+}
+
+/** Main text of a ShareSansar article; empty when the page only holds a scanned notice. */
+export async function fetchArticleText(url: string, maxLength = 2500): Promise<string> {
+  if (!url.startsWith(`${SHARESANSAR}/`)) return '';
   try {
     const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(12000) });
-    if (!res.ok) return {};
-    const html = await res.text();
-    const $ = cheerio.load(html);
-
-    $('a[href*="NewsDetail.aspx"], a[href*="AnnouncementDetail.aspx"], .media-body').each(
-      (_i, el) => {
-        const $el = $(el);
-        const anchor = $el.is('a') ? $el : $el.find('a').first();
-        const href = anchor.attr('href');
-        const title = anchor.text().replace(/\s+/g, ' ').trim();
-        if (!href || title.length < 10) return;
-
-        const fullUrl = href.startsWith('http')
-          ? href
-          : `https://merolagani.com/${href.replace(/^\//, '')}`;
-
-        const blockText = $el.parent().text().replace(/\s+/g, ' ').trim();
-        const dateMatch = blockText.match(/\b(20\d{2}[/-]\d{2}[/-]\d{2}|[A-Z][a-z]{2}\s+\d{1,2},\s+20\d{2})\b/);
-        const publishedAt = dateMatch ? dateMatch[1] : null;
-        const category = href.toLowerCase().includes('announcement')
-          ? 'ANNOUNCEMENT'
-          : classifyCategory(title);
-
-        const item: CompanyNewsItem = {
-          id: makeId(`ml-${upper}`, title, publishedAt),
-          symbol: upper,
-          category,
-          title,
-          summary: title,
-          publishedAt,
-          source: 'MeroLagani',
-          url: fullUrl,
-        };
-
-        if (category === 'EVENT') events.push(item);
-        else if (category === 'ANNOUNCEMENT') announcements.push(item);
-        else news.push(item);
-      },
-    );
-
-    return { news, events, announcements, sources: ['MeroLagani'] };
-  } catch (err) {
-    console.warn(`[nepseNewsService] MeroLagani fetch failed for ${upper}:`, (err as Error).message);
-    return {};
+    if (!res.ok) return '';
+    const $ = cheerio.load(await res.text());
+    $('script, style').remove();
+    return $('#newsdetail-content').first().text().replace(/\s+/g, ' ').trim().slice(0, maxLength);
+  } catch {
+    return '';
   }
 }
 
@@ -218,7 +231,7 @@ function dedupeItems(items: CompanyNewsItem[], limit = 15): CompanyNewsItem[] {
   const seen = new Set<string>();
   const out: CompanyNewsItem[] = [];
   for (const item of items) {
-    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 48);
+    const key = item.title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '').slice(0, 80);
     if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push(item);
@@ -229,35 +242,40 @@ function dedupeItems(items: CompanyNewsItem[], limit = 15): CompanyNewsItem[] {
 
 export async function getCompanyIntel(symbol: string, force = false): Promise<CompanyIntel> {
   const upper = symbol.trim().toUpperCase();
-  const cacheKey = `intel:${upper}`;
+  const cacheKey = `intel2:${upper}`;
+  let cachedIntel: CompanyIntel | null = null;
 
-  if (!force && env.databaseUrl) {
+  if (env.databaseUrl) {
     try {
       const cached = await prisma.marketMetaCache.findUnique({ where: { key: cacheKey } });
-      if (cached && Date.now() - cached.updatedAt.getTime() < 15 * 60 * 1000) {
-        return cached.payload as unknown as CompanyIntel;
+      if (cached) cachedIntel = cached.payload as unknown as CompanyIntel;
+      if (cachedIntel && !force && Date.now() - Date.parse(cachedIntel.fetchedAt) < 15 * 60 * 1000) {
+        return cachedIntel;
       }
     } catch {
       // Ignore cache read error
     }
   }
 
-  const [ss, ml] = await Promise.all([
+  const [ss, fundamentals] = await Promise.all([
     fetchShareSansarCompany(upper),
-    fetchMeroLaganiCompany(upper),
+    fetchFundamentals(upper),
   ]);
+  // When the news site cannot be reached, older news is better than claiming there is none.
+  if (!ss.sources && cachedIntel) return cachedIntel;
 
   const intel: CompanyIntel = {
     symbol: upper,
-    news: dedupeItems([...(ss.news || []), ...(ml.news || [])]),
-    events: dedupeItems([...(ss.events || []), ...(ml.events || [])]),
-    announcements: dedupeItems([...(ss.announcements || []), ...(ml.announcements || [])]),
-    dividends: ss.dividends || [],
+    news: dedupeItems(ss.news || []),
+    events: dedupeItems(ss.events || []),
+    announcements: dedupeItems(ss.announcements || []),
+    dividends: ss.dividends?.length ? ss.dividends : (cachedIntel?.dividends ?? []),
+    fundamentals: fundamentals ?? cachedIntel?.fundamentals ?? null,
     fetchedAt: new Date().toISOString(),
-    sources: [...new Set([...(ss.sources || []), ...(ml.sources || [])])],
+    sources: [...(ss.sources || []), ...(fundamentals ? ['MeroLagani'] : [])],
   };
 
-  if (env.databaseUrl) {
+  if (env.databaseUrl && ss.sources) {
     try {
       await prisma.marketMetaCache.upsert({
         where: { key: cacheKey },

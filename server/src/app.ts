@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import authRoutes from './routes/auth';
 import portfolioRoutes from './routes/portfolio';
 import marketRoutes from './routes/market';
+import adviceRoutes from './routes/advice';
 import aiRoutes from './routes/ai';
 import notificationsRoutes from './routes/notifications';
 import settingsRoutes from './routes/settings';
@@ -33,6 +34,7 @@ export function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api/portfolio', portfolioRoutes);
   app.use('/api/market', marketRoutes);
+  app.use('/api/advice', adviceRoutes);
   app.use('/api/ai', aiRoutes);
   app.use('/api/notifications', notificationsRoutes);
   app.use('/api/settings', settingsRoutes);

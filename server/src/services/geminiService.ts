@@ -49,13 +49,15 @@ const RETIRED_MODELS = /^gemini-(1|2)\./;
 const RETRY_DELAYS_MS = [1500, 4000];
 
 function errorStatus(err: unknown): number | null {
+  if (/aborted|timed? ?out/i.test((err as Error)?.message || '')) return 504;
   const status = Number((err as { status?: unknown })?.status);
   if (status) return status;
   const match = /"code":\s*(\d{3})/.exec((err as Error)?.message || '');
   return match ? Number(match[1]) : null;
 }
 
-const isTemporary = (status: number | null) => status === 500 || status === 503 || status === 504;
+const isBusy = (status: number | null) => status === 500 || status === 503;
+const isTemporary = (status: number | null) => isBusy(status) || status === 504;
 
 /** Tries each model in turn; when a model is only busy, the whole list is retried after a pause. */
 export async function runWithModelFallback<T>(
@@ -78,7 +80,8 @@ export async function runWithModelFallback<T>(
         const status = errorStatus(err);
         statuses.push(status);
         log.warn(`Gemini model ${model} failed`, { model, status, round, error: err as Error });
-        if (isTemporary(status)) busy.push(model);
+        // A model that timed out is not tried again, so the user is not kept waiting.
+        if (isBusy(status)) busy.push(model);
       }
     }
     if (round >= delaysMs.length) break;
@@ -98,17 +101,24 @@ export async function runWithModelFallback<T>(
   throw new Error('Gemini could not complete the analysis. Please try again.');
 }
 
-async function generateJsonWithGemini<T>(params: {
+export async function generateJsonWithGemini<T>(params: {
   apiKey: string;
   preferredModel?: string;
   prompt: string;
+  /** Throws when the answer has the wrong shape, so the next model is tried. */
+  validate?: (value: unknown) => T;
+  /** Longest wait for one model before the next is tried. */
+  timeoutMs?: number;
 }): Promise<{ data: T; modelUsed: string }> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey });
   return runWithModelFallback(params.preferredModel || env.defaultGeminiModel, async (model) => {
     const response = await ai.models.generateContent({
       model,
       contents: params.prompt,
-      config: { responseMimeType: 'application/json' },
+      config: {
+        responseMimeType: 'application/json',
+        httpOptions: { timeout: params.timeoutMs ?? 25_000 },
+      },
     });
     const cleaned = (response.text || '')
       .trim()
@@ -116,7 +126,8 @@ async function generateJsonWithGemini<T>(params: {
       .replace(/^```\s*/i, '')
       .replace(/```$/i, '')
       .trim();
-    return JSON.parse(cleaned) as T;
+    const parsed: unknown = JSON.parse(cleaned);
+    return params.validate ? params.validate(parsed) : (parsed as T);
   });
 }
 

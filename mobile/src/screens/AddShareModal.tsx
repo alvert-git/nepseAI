@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   Modal,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -13,7 +13,15 @@ import {
 } from 'react-native';
 import { api } from '../api/client';
 import { COLORS } from '../theme';
-import type { NepseQuote } from '../types';
+import type { AcquisitionType, NepseQuote } from '../types';
+import { todayInNepal } from '../utils/format';
+
+const TYPES: { value: AcquisitionType; label: string }[] = [
+  { value: 'MARKET', label: 'Bought' },
+  { value: 'IPO', label: 'IPO' },
+  { value: 'RIGHT', label: 'Right share' },
+  { value: 'BONUS', label: 'Bonus' },
+];
 
 interface Props {
   visible: boolean;
@@ -29,9 +37,9 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
   const [units, setUnits] = useState('');
   const [buyPrice, setBuyPrice] = useState('');
   const [targetSellPrice, setTargetSellPrice] = useState('');
-  const [purchaseDate, setPurchaseDate] = useState(
-    new Date().toISOString().slice(0, 10),
-  );
+  const [stopLossPrice, setStopLossPrice] = useState('');
+  const [acquisitionType, setAcquisitionType] = useState<AcquisitionType>('MARKET');
+  const [purchaseDate, setPurchaseDate] = useState(todayInNepal());
   const [notes, setNotes] = useState('');
   const [alertEnabled, setAlertEnabled] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -57,10 +65,17 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
     setSelected(item);
     setSymbol(item.symbol);
     setQuery(item.symbol);
-    if (!buyPrice && item.ltp > 0) setBuyPrice(String(item.ltp));
+    if (acquisitionType === 'MARKET' && !buyPrice && item.ltp > 0) setBuyPrice(String(item.ltp));
     if (!targetSellPrice && item.ltp > 0) {
       setTargetSellPrice(String(Math.round(item.ltp * 1.15)));
     }
+  };
+
+  const pickType = (type: AcquisitionType) => {
+    setAcquisitionType(type);
+    // IPO, right and bonus shares normally have a face value of Rs. 100.
+    if (type !== 'MARKET') setBuyPrice('100');
+    else if (acquisitionType !== 'MARKET') setBuyPrice(selected ? String(selected.ltp) : '');
   };
 
   const resetAndClose = () => {
@@ -70,6 +85,9 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
     setUnits('');
     setBuyPrice('');
     setTargetSellPrice('');
+    setStopLossPrice('');
+    setAcquisitionType('MARKET');
+    setPurchaseDate(todayInNepal());
     setNotes('');
     onClose();
   };
@@ -88,6 +106,16 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
       return;
     }
 
+    const stop = stopLossPrice.trim() ? Number(stopLossPrice) : null;
+    if (stop !== null && !(stop > 0 && stop < numTarget)) {
+      Alert.alert('Check the stop-loss', 'It must be below your target price. Leave it empty for none.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) || Number.isNaN(Date.parse(purchaseDate))) {
+      Alert.alert('Check the date', 'Enter the date as YYYY-MM-DD.');
+      return;
+    }
+
     try {
       setSaving(true);
       await api.addLot({
@@ -98,6 +126,8 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
         buyPrice: numBuy,
         purchaseDate,
         targetSellPrice: numTarget,
+        stopLossPrice: stop,
+        acquisitionType,
         notes: notes.trim() || null,
         alertEnabled,
       });
@@ -113,7 +143,7 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
   return (
     <Modal visible={visible} animationType="slide" transparent>
       <View style={styles.overlay}>
-        <View style={styles.sheet}>
+        <ScrollView style={styles.sheet} keyboardShouldPersistTaps="handled">
           <View style={styles.header}>
             <Text style={styles.title}>Add NEPSE Share Lot</Text>
             <TouchableOpacity onPress={resetAndClose}>
@@ -140,27 +170,32 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
               {searching ? (
                 <ActivityIndicator color={COLORS.primary} style={{ padding: 10 }} />
               ) : null}
-              <FlatList
-                data={results.slice(0, 6)}
-                keyExtractor={(item) => item.symbol}
-                keyboardShouldPersistTaps="handled"
-                renderItem={({ item }) => (
-                  <TouchableOpacity
-                    style={styles.dropItem}
-                    onPress={() => pickSecurity(item)}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.dropSym}>{item.symbol}</Text>
-                      <Text style={styles.dropName} numberOfLines={1}>
-                        {item.companyName}
-                      </Text>
-                    </View>
-                    <Text style={styles.dropPrice}>Rs. {item.ltp}</Text>
-                  </TouchableOpacity>
-                )}
-              />
+              {results.slice(0, 6).map((item) => (
+                <TouchableOpacity key={item.symbol} style={styles.dropItem} onPress={() => pickSecurity(item)}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.dropSym}>{item.symbol}</Text>
+                    <Text style={styles.dropName} numberOfLines={1}>
+                      {item.companyName}
+                    </Text>
+                  </View>
+                  <Text style={styles.dropPrice}>Rs. {item.ltp}</Text>
+                </TouchableOpacity>
+              ))}
             </View>
           ) : null}
+
+          <Text style={styles.label}>How did you get them?</Text>
+          <View style={styles.typeRow}>
+            {TYPES.map((t) => (
+              <TouchableOpacity
+                key={t.value}
+                style={[styles.typePill, acquisitionType === t.value && styles.typePillActive]}
+                onPress={() => pickType(t.value)}
+              >
+                <Text style={[styles.typeText, acquisitionType === t.value && { color: '#fff' }]}>{t.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
 
           <View style={styles.row}>
             <View style={{ flex: 1 }}>
@@ -175,7 +210,9 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
               />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Buy Price (Rs.)</Text>
+              <Text style={styles.label}>
+                {acquisitionType === 'BONUS' ? 'Face value (Rs.)' : 'Buy Price (Rs.)'}
+              </Text>
               <TextInput
                 style={styles.input}
                 value={buyPrice}
@@ -211,6 +248,16 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
             </View>
           </View>
 
+          <Text style={styles.label}>Stop-loss price (optional)</Text>
+          <TextInput
+            style={styles.input}
+            value={stopLossPrice}
+            onChangeText={setStopLossPrice}
+            keyboardType="decimal-pad"
+            placeholder="Your limit if the price falls"
+            placeholderTextColor={COLORS.textMuted}
+          />
+
           <Text style={styles.label}>Notes (optional)</Text>
           <TextInput
             style={styles.input}
@@ -241,7 +288,7 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
               <Text style={styles.saveBtnText}>Save Holding</Text>
             )}
           </TouchableOpacity>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -260,6 +307,7 @@ const styles = StyleSheet.create({
     padding: 20,
     borderTopWidth: 1,
     borderColor: COLORS.border,
+    flexGrow: 0,
     maxHeight: '92%',
   },
   header: {
@@ -287,7 +335,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 10,
-    maxHeight: 170,
     marginBottom: 12,
   },
   dropItem: {
@@ -302,6 +349,17 @@ const styles = StyleSheet.create({
   dropName: { color: COLORS.textMuted, fontSize: 12 },
   dropPrice: { color: COLORS.text, fontWeight: '700', fontSize: 14 },
   row: { flexDirection: 'row', gap: 10 },
+  typeRow: { flexDirection: 'row', gap: 6, marginBottom: 12 },
+  typePill: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+  },
+  typePillActive: { backgroundColor: COLORS.primaryDark, borderColor: COLORS.primary },
+  typeText: { color: COLORS.textMuted, fontSize: 12, fontWeight: '700' },
   switchRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -314,6 +372,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
+    marginBottom: 40,
   },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 });

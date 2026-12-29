@@ -13,13 +13,15 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import { triggerLocalPriceAlert } from '../services/notifications';
 import { COLORS } from '../theme';
-import type { MarketOverview, PortfolioSnapshot, ShareSummary } from '../types';
+import type { HoldingAction, MarketOverview, PortfolioSnapshot, ShareSummary } from '../types';
 import { formatPct, formatRs } from '../utils/format';
 import { AddShareModal } from './AddShareModal';
+import { ACTION_COLOR, ACTION_LABEL } from './AdviceCard';
 
 export type PortfolioStackParamList = {
   PortfolioHome: undefined;
   ShareDetail: { symbol: string };
+  History: undefined;
 };
 
 interface Props {
@@ -29,6 +31,7 @@ interface Props {
 export function PortfolioScreen({ navigation }: Props) {
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
   const [overview, setOverview] = useState<MarketOverview | null>(null);
+  const [verdicts, setVerdicts] = useState<Record<string, HoldingAction>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +48,11 @@ export function PortfolioScreen({ navigation }: Props) {
         ]);
         setSnapshot(port);
         setOverview(mkt);
+        // Verdicts are an extra; the portfolio still shows when they are unavailable.
+        api
+          .getAllAdvice()
+          .then(({ items }) => setVerdicts(Object.fromEntries(items.map((i) => [i.symbol, i.action]))))
+          .catch(() => {});
 
         // Local alert fallback if any share crossed target while refreshing
         for (const s of port.shares) {
@@ -112,6 +120,15 @@ export function PortfolioScreen({ navigation }: Props) {
               {item.anyTargetReached ? (
                 <View style={styles.targetBadge}>
                   <Text style={styles.targetBadgeText}>TARGET HIT</Text>
+                </View>
+              ) : null}
+              {verdicts[item.symbol] ? (
+                <View
+                  style={[styles.targetBadge, { backgroundColor: `${ACTION_COLOR[verdicts[item.symbol]]}22` }]}
+                >
+                  <Text style={[styles.targetBadgeText, { color: ACTION_COLOR[verdicts[item.symbol]] }]}>
+                    {ACTION_LABEL[verdicts[item.symbol]]}
+                  </Text>
                 </View>
               ) : null}
             </View>
@@ -269,6 +286,16 @@ export function PortfolioScreen({ navigation }: Props) {
                 </View>
               </View>
 
+              <TouchableOpacity style={styles.historyRow} onPress={() => navigation.navigate('History')}>
+                <Text style={styles.investedText}>
+                  Sold: {formatRs(summary?.realisedProfit ?? 0, true)} • Dividends:{' '}
+                  {formatRs(summary?.dividendsReceived ?? 0, true)}
+                </Text>
+                <Text style={styles.historyTotal}>
+                  Total return: {formatRs(summary?.totalReturn ?? 0, true)} • View history
+                </Text>
+              </TouchableOpacity>
+
               <Text style={styles.sourceFootnote}>
                 Data: {summary?.marketSource || 'nepse'}
                 {summary?.marketStale ? ' (cached)' : ' • Live'} •{' '}
@@ -345,6 +372,8 @@ const styles = StyleSheet.create({
   statLabel: { color: COLORS.textMuted, fontSize: 12 },
   statValue: { fontSize: 17, fontWeight: '700', marginTop: 2 },
   statSub: { fontSize: 12, fontWeight: '600' },
+  historyRow: { marginTop: 14, paddingTop: 10, borderTopWidth: 1, borderTopColor: COLORS.border },
+  historyTotal: { color: COLORS.accent, fontSize: 13, fontWeight: '700', marginTop: 4 },
   sourceFootnote: { color: COLORS.textMuted, fontSize: 11, marginTop: 12 },
   shareCard: {
     backgroundColor: COLORS.card,

@@ -131,6 +131,17 @@ export function resolveCgtRate(holdingDays: number, config: TaxConfig = {}): {
   };
 }
 
+/** BONUS shares cost nothing, but tax treats their face value (entered as buyPrice) as the cost. */
+export type AcquisitionType = 'MARKET' | 'IPO' | 'RIGHT' | 'BONUS';
+
+const NO_FEES: TransactionFees = {
+  grossAmount: 0,
+  brokerCommission: 0,
+  sebonFee: 0,
+  dpCharge: 0,
+  totalCharges: 0,
+};
+
 /**
  * Calculates full NEPSE-accurate P&L including buy & sell broker commissions,
  * SEBON 0.015% regulatory fees, Rs. 25 DP fees, and holding-period CGT.
@@ -143,6 +154,7 @@ export function evaluateHolding(params: {
   purchaseDate?: Date | string;
   taxConfig?: TaxConfig;
   asOf?: Date;
+  acquisitionType?: AcquisitionType;
 }): HoldingValuation {
   const {
     units,
@@ -152,14 +164,18 @@ export function evaluateHolding(params: {
     purchaseDate = new Date(),
     taxConfig = {},
     asOf = new Date(),
+    acquisitionType = 'MARKET',
   } = params;
 
   const dp = taxConfig.dpCharge ?? DEFAULT_DP_CHARGE;
   const holdingDays = computeHoldingDays(purchaseDate, asOf);
   const { cgtRate, isLongTerm } = resolveCgtRate(holdingDays, taxConfig);
 
-  const buyGross = round2(units * buyPrice);
-  const buyFees = calculateTransactionFees(buyGross, dp);
+  const taxCost = round2(units * buyPrice);
+  const buyGross = acquisitionType === 'BONUS' ? 0 : taxCost;
+  // IPO, right and bonus shares are allotted directly, without a broker.
+  const buyFees =
+    acquisitionType === 'MARKET' ? calculateTransactionFees(buyGross, dp) : { ...NO_FEES, grossAmount: buyGross };
   const totalCostBasis = round2(buyGross + buyFees.totalCharges);
   const effectiveBuyPerShare = units > 0 ? round2(totalCostBasis / units) : 0;
 
@@ -167,7 +183,7 @@ export function evaluateHolding(params: {
   const sellFeesBeforeCgt = calculateTransactionFees(sellGross, dp);
   const netBeforeCgt = round2(sellGross - sellFeesBeforeCgt.totalCharges);
 
-  const capitalGain = round2(netBeforeCgt - totalCostBasis);
+  const capitalGain = round2(netBeforeCgt - taxCost - buyFees.totalCharges);
   const cgtAmount = capitalGain > 0 ? round2(capitalGain * cgtRate) : 0;
   const netReceivable = round2(netBeforeCgt - cgtAmount);
   const netProfitLoss = round2(netReceivable - totalCostBasis);

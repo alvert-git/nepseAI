@@ -18,6 +18,11 @@ export function formatPct(pct: number | null | undefined, showSign = true): stri
   return `${fixed}%`;
 }
 
+/** Today's date in Nepal as YYYY-MM-DD (UTC+5:45). */
+export function todayInNepal(): string {
+  return new Date(Date.now() + 345 * 60_000).toISOString().slice(0, 10);
+}
+
 export function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return 'Recent';
   const d = new Date(iso);

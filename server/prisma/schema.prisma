@@ -24,6 +24,9 @@ model User {
   holdings         HoldingLot[]
   pushDevices      PushDevice[]
   alertLogs        PriceAlertLog[]
+  sales            ShareSale[]
+  dividends        CashDividend[]
+  advice           AdviceRecord[]
 }
 
 model HoldingLot {
@@ -35,6 +38,7 @@ model HoldingLot {
   sector           String?
   units            Int
   buyPrice         Float
+  acquisitionType  String          @default("MARKET") // MARKET, IPO, RIGHT or BONUS
   purchaseDate     DateTime        @default(now())
   targetSellPrice  Float
   stopLossPrice    Float?
@@ -143,4 +147,51 @@ model ShareSignal {
 
   @@id([symbol, date])
   @@index([date, action])
+}
+
+model ShareSale {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  symbol      String
+  units       Int
+  sellPrice   Float
+  soldAt      DateTime
+  costBasis   Float
+  fees        Float
+  cgt         Float
+  netReceived Float
+  netProfit   Float
+  /// Holding lots the units came from, kept so that a mistaken sale can be undone.
+  lots        Json
+  createdAt   DateTime @default(now())
+
+  @@index([userId, soldAt])
+}
+
+model CashDividend {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  symbol     String
+  amount     Float
+  receivedAt DateTime
+  createdAt  DateTime @default(now())
+
+  @@index([userId, receivedAt])
+}
+
+/// One verdict per share per day, so past advice can be checked against what happened next.
+model AdviceRecord {
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  symbol     String
+  date       DateTime @db.Date
+  action     String
+  confidence String
+  price      Float
+  details    Json
+  updatedAt  DateTime @updatedAt
+
+  @@id([userId, symbol, date])
 }

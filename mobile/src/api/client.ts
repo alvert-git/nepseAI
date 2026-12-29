@@ -1,13 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import type {
+  AcquisitionType,
+  AdviceListItem,
   CompanyIntel,
   MarketOverview,
   NepseQuote,
+  PortfolioActivity,
   PortfolioAiStrategy,
   PortfolioSnapshot,
   PriceAlertLog,
-  ShareAiRecommendation,
+  ShareAdvice,
+  ShareSale,
   ShareSummary,
   UserProfile,
 } from '../types';
@@ -137,6 +141,7 @@ export const api = {
     sector?: string;
     units: number;
     buyPrice: number;
+    acquisitionType?: AcquisitionType;
     purchaseDate: string;
     targetSellPrice: number;
     stopLossPrice?: number | null;
@@ -171,10 +176,27 @@ export const api = {
       `/api/market/intel/${encodeURIComponent(symbol)}${refresh ? '?refresh=true' : ''}`,
     ),
 
-  analyzeShare: (symbol: string) =>
-    request<ShareAiRecommendation>(`/api/ai/share/${encodeURIComponent(symbol)}`, {
-      method: 'POST',
-    }),
+  getShareAdvice: (symbol: string) =>
+    request<ShareAdvice>(`/api/advice/${encodeURIComponent(symbol)}`),
+
+  getAllAdvice: () => request<{ items: AdviceListItem[] }>('/api/advice'),
+
+  addSale: (payload: {
+    symbol: string;
+    units: number;
+    sellPrice: number;
+    soldAt: string;
+    netReceived: number | null;
+  }) => request<{ sale: ShareSale }>('/api/portfolio/sales', { method: 'POST', body: payload }),
+
+  deleteSale: (id: string) => request(`/api/portfolio/sales/${id}`, { method: 'DELETE' }),
+
+  addDividend: (payload: { symbol: string; amount: number; receivedAt: string }) =>
+    request('/api/portfolio/dividends', { method: 'POST', body: payload }),
+
+  deleteDividend: (id: string) => request(`/api/portfolio/dividends/${id}`, { method: 'DELETE' }),
+
+  getActivity: () => request<PortfolioActivity>('/api/portfolio/activity'),
 
   analyzePortfolio: () =>
     request<PortfolioAiStrategy>('/api/ai/portfolio', { method: 'POST' }),

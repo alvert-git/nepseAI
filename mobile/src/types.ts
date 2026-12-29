@@ -73,6 +73,7 @@ export interface HoldingLotItem {
   sector: string | null;
   units: number;
   buyPrice: number;
+  acquisitionType: AcquisitionType;
   purchaseDate: string;
   targetSellPrice: number;
   stopLossPrice: number | null;
@@ -120,6 +121,9 @@ export interface PortfolioSnapshot {
     totalNetProfitLoss: number;
     totalNetProfitLossPct: number;
     totalGrossProfitLoss: number;
+    realisedProfit: number;
+    dividendsReceived: number;
+    totalReturn: number;
     totalTodaysProfitLoss: number;
     totalTodaysProfitLossPct: number;
     targetsReachedCount: number;
@@ -175,18 +179,68 @@ export interface CompanyIntel {
   sources: string[];
 }
 
-export interface ShareAiRecommendation {
-  action: 'SELL' | 'HOLD' | 'PARTIAL_SELL' | 'ACCUMULATE';
+export type AcquisitionType = 'MARKET' | 'IPO' | 'RIGHT' | 'BONUS';
+export type HoldingAction = 'SELL_NOW' | 'SELL_PART' | 'HOLD' | 'REVIEW';
+
+export interface CompanyFundamentals {
+  sector: string | null;
+  eps: number | null;
+  epsPeriod: string | null;
+  peRatio: number | null;
+  bookValue: number | null;
+  pbv: number | null;
+}
+
+export interface ShareAdvice {
+  symbol: string;
+  price: number;
+  action: HoldingAction;
   confidence: 'HIGH' | 'MEDIUM' | 'LOW';
-  suggestedSellPriceMin: number | null;
-  suggestedSellPriceMax: number | null;
   headline: string;
-  reasoning: string[];
-  taxOptimizationTip: string | null;
-  risks: string[];
-  newsImpactSummary: string;
-  modelUsed: string;
-  disclaimer: string;
+  suggestedUnits: number | null;
+  reasonsToSell: string[];
+  reasonsToHold: string[];
+  notes: string[];
+  whatWouldChange: string[];
+  signal: { action: string; asOf: string } | null;
+  fundamentals: CompanyFundamentals | null;
+  news: {
+    summary: string;
+    items: {
+      title: string;
+      url: string;
+      publishedAt: string | null;
+      impact: 'GOOD' | 'BAD' | 'NEUTRAL';
+      why: string;
+    }[];
+  } | null;
+  newsProblem: string | null;
+  asOf: string;
+}
+
+export interface AdviceListItem {
+  symbol: string;
+  action: HoldingAction;
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW';
+  headline: string;
+  newsRead: boolean;
+}
+
+export interface ShareSale {
+  id: string;
+  symbol: string;
+  units: number;
+  sellPrice: number;
+  soldAt: string;
+  fees: number;
+  cgt: number;
+  netReceived: number;
+  netProfit: number;
+}
+
+export interface PortfolioActivity {
+  sales: ShareSale[];
+  dividends: { id: string; symbol: string; amount: number; receivedAt: string }[];
 }
 
 export interface PortfolioAiStrategy {
