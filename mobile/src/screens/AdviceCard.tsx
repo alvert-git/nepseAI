@@ -66,34 +66,11 @@ export function AdviceCard({ advice, error, loading, onRefresh }: Props) {
           <Points title="Also note" items={advice.notes} color={COLORS.textMuted} />
           <Points title="What would change this" items={advice.whatWouldChange} color={COLORS.accent} />
 
-          <Text style={styles.section}>News</Text>
-          {advice.newsProblem ? <Text style={styles.problem}>{advice.newsProblem}</Text> : null}
-          {advice.news ? <Text style={styles.body}>{advice.news.summary}</Text> : null}
-          {advice.news?.items
-            .filter((i) => i.impact !== 'NEUTRAL')
-            .map((item) => (
-              <TouchableOpacity key={item.url} style={styles.news} onPress={() => Linking.openURL(item.url)}>
-                <Text style={[styles.impact, { color: IMPACT_COLOR[item.impact] }]}>
-                  {item.impact} • {formatShortDate(item.publishedAt)}
-                </Text>
-                <Text style={styles.newsTitle}>{item.title}</Text>
-                <Text style={styles.muted}>{item.why}</Text>
-              </TouchableOpacity>
-            ))}
-
-          {advice.fundamentals ? (
-            <>
-              <Text style={styles.section}>Company figures</Text>
-              <Text style={styles.body}>
-                EPS {advice.fundamentals.eps ?? '--'} • P/E {advice.fundamentals.peRatio ?? '--'} • Book value{' '}
-                {formatRs(advice.fundamentals.bookValue)}
-              </Text>
-            </>
-          ) : null}
+          <NewsAndFigures advice={advice} />
 
           <Text style={styles.footer}>
             {advice.signal ? `Price trend as of ${formatShortDate(advice.signal.asOf)}. ` : ''}
-            Fixed rules decide the verdict; Gemini only reads the news. In our one-year test, price signals were weak
+            Fixed rules decide the verdict; AI only reads the news. In our one-year test, price signals were weak
             on their own, so use this as guidance, not financial advice.
           </Text>
         </>
@@ -102,7 +79,43 @@ export function AdviceCard({ advice, error, loading, onRefresh }: Props) {
   );
 }
 
-function Points({ title, items, color }: { title: string; items: string[]; color: string }) {
+export function NewsAndFigures({
+  advice,
+}: {
+  advice: Pick<ShareAdvice, 'news' | 'newsProblem' | 'fundamentals'>;
+}) {
+  const { news, newsProblem, fundamentals } = advice;
+  return (
+    <>
+      <Text style={styles.section}>News</Text>
+      {newsProblem ? <Text style={styles.problem}>{newsProblem}</Text> : null}
+      {news ? <Text style={styles.body}>{news.summary}</Text> : null}
+      {news?.items
+        .filter((i) => i.impact !== 'NEUTRAL')
+        .map((item) => (
+          <TouchableOpacity key={item.url} style={styles.news} onPress={() => Linking.openURL(item.url)}>
+            <Text style={[styles.impact, { color: IMPACT_COLOR[item.impact] }]}>
+              {item.impact} • {formatShortDate(item.publishedAt)}
+            </Text>
+            <Text style={styles.newsTitle}>{item.title}</Text>
+            <Text style={styles.muted}>{item.why}</Text>
+          </TouchableOpacity>
+        ))}
+
+      {fundamentals ? (
+        <>
+          <Text style={styles.section}>Company figures</Text>
+          <Text style={styles.body}>
+            EPS {fundamentals.eps ?? '--'} • P/E {fundamentals.peRatio ?? '--'} • Book value{' '}
+            {formatRs(fundamentals.bookValue)}
+          </Text>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+export function Points({ title, items, color }: { title: string; items: string[]; color: string }) {
   if (!items.length) return null;
   return (
     <>

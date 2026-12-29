@@ -1,3 +1,4 @@
+import { EXPENSIVE_PE } from './buyAdvisor';
 import type { CompanyFundamentals } from './nepseNewsService';
 import type { SignalAction } from './signalEngine';
 
@@ -52,7 +53,6 @@ export interface HoldingAdvice {
 export const LOSS_LIMIT_PCT = -10;
 export const HEAVY_WEIGHT_PCT = 25;
 const GOOD_PROFIT_PCT = 15;
-const EXPENSIVE_PE = 40;
 const TAX_WAIT_DAYS = 45;
 
 const rs = (n: number) => `Rs. ${n.toFixed(2)}`;

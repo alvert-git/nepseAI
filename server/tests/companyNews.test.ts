@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseFundamentals, parseListRow, type CompanyIntel } from '../src/services/nepseNewsService';
-import { readNewsWithin, recentItems } from '../src/services/newsReader';
+import { parseReading, readNewsWithin, recentItems } from '../src/services/newsReader';
 
 test('news rows give a clean title, date and link', () => {
   const row = { title: "<a href='https://www.sharesansar.com/newsdetail/x-1'>Nabil &amp; others  earn more</a>", published_date: '2026-12-18' };
@@ -32,4 +32,12 @@ test('no wait is reported when the news source is down or has nothing recent', a
   assert.deepEqual(await readNewsWithin(1000, params), { reading: null, pending: false });
   const quiet = await readNewsWithin(1000, { ...params, intel: { ...intel, sources: ['ShareSansar'] } });
   assert.equal(quiet.reading?.mood, 'NEUTRAL');
+});
+
+test('a news answer wrapped in a list is accepted, and a wrong shape is not', () => {
+  const answer = { mood: 'GOOD', seriousBadNews: false, summary: 'Fine.', items: [] };
+  assert.deepEqual(parseReading([answer]), answer);
+  assert.deepEqual(parseReading(answer), answer);
+  assert.throws(() => parseReading([answer, answer]));
+  assert.throws(() => parseReading({ ...answer, mood: 'great' }));
 });

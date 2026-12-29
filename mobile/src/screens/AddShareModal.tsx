@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { api } from '../api/client';
 import { COLORS } from '../theme';
-import type { AcquisitionType, NepseQuote } from '../types';
+import type { AcquisitionType, HoldingLotItem, NepseQuote } from '../types';
 import { todayInNepal } from '../utils/format';
 
 const TYPES: { value: AcquisitionType; label: string }[] = [
@@ -24,29 +24,36 @@ const TYPES: { value: AcquisitionType; label: string }[] = [
 ];
 
 interface Props {
-  visible: boolean;
+  /** Lot to change; leave out to add a new one. */
+  lot?: HoldingLotItem;
+  /** Share to add, when it was already chosen elsewhere. */
+  quote?: NepseQuote;
+  suggestedTarget?: number;
+  suggestedStop?: number;
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function AddShareModal({ visible, onClose, onSaved }: Props) {
-  const [query, setQuery] = useState('');
+const priceText = (n?: number | null) => (n ? String(n) : '');
+
+/** Adds or edits shares. Mount it only while it is open. */
+export function AddShareModal({ lot, quote, suggestedTarget, suggestedStop, onClose, onSaved }: Props) {
+  const [query, setQuery] = useState(lot?.symbol ?? quote?.symbol ?? '');
   const [results, setResults] = useState<NepseQuote[]>([]);
-  const [selected, setSelected] = useState<NepseQuote | null>(null);
-  const [symbol, setSymbol] = useState('');
-  const [units, setUnits] = useState('');
-  const [buyPrice, setBuyPrice] = useState('');
-  const [targetSellPrice, setTargetSellPrice] = useState('');
-  const [stopLossPrice, setStopLossPrice] = useState('');
-  const [acquisitionType, setAcquisitionType] = useState<AcquisitionType>('MARKET');
-  const [purchaseDate, setPurchaseDate] = useState(todayInNepal());
-  const [notes, setNotes] = useState('');
-  const [alertEnabled, setAlertEnabled] = useState(true);
+  const [selected, setSelected] = useState<NepseQuote | null>(quote ?? null);
+  const [units, setUnits] = useState(lot ? String(lot.units) : '');
+  const [buyPrice, setBuyPrice] = useState(priceText(lot?.buyPrice ?? quote?.ltp));
+  const [targetSellPrice, setTargetSellPrice] = useState(priceText(lot?.targetSellPrice ?? suggestedTarget));
+  const [stopLossPrice, setStopLossPrice] = useState(priceText(lot ? lot.stopLossPrice : suggestedStop));
+  const [acquisitionType, setAcquisitionType] = useState<AcquisitionType>(lot?.acquisitionType ?? 'MARKET');
+  const [purchaseDate, setPurchaseDate] = useState(lot ? lot.purchaseDate.slice(0, 10) : todayInNepal());
+  const [notes, setNotes] = useState(lot?.notes ?? '');
+  const [alertEnabled, setAlertEnabled] = useState(lot?.alertEnabled ?? true);
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!visible) return;
+    if (lot || selected) return;
     const timer = setTimeout(async () => {
       try {
         setSearching(true);
@@ -59,11 +66,10 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [query, visible]);
+  }, [query, lot, selected]);
 
   const pickSecurity = (item: NepseQuote) => {
     setSelected(item);
-    setSymbol(item.symbol);
     setQuery(item.symbol);
     if (acquisitionType === 'MARKET' && !buyPrice && item.ltp > 0) setBuyPrice(String(item.ltp));
     if (!targetSellPrice && item.ltp > 0) {
@@ -78,30 +84,16 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
     else if (acquisitionType !== 'MARKET') setBuyPrice(selected ? String(selected.ltp) : '');
   };
 
-  const resetAndClose = () => {
-    setSelected(null);
-    setSymbol('');
-    setQuery('');
-    setUnits('');
-    setBuyPrice('');
-    setTargetSellPrice('');
-    setStopLossPrice('');
-    setAcquisitionType('MARKET');
-    setPurchaseDate(todayInNepal());
-    setNotes('');
-    onClose();
-  };
-
   const handleSave = async () => {
-    const cleanSym = (selected?.symbol || symbol || query).trim().toUpperCase();
+    const cleanSym = (selected?.symbol || query).trim().toUpperCase();
     const numUnits = Number(units);
     const numBuy = Number(buyPrice);
     const numTarget = Number(targetSellPrice);
 
-    if (!cleanSym || numUnits <= 0 || numBuy <= 0 || numTarget <= 0) {
+    if (!cleanSym || !Number.isInteger(numUnits) || numUnits <= 0 || !(numBuy > 0) || !(numTarget > 0)) {
       Alert.alert(
         'Missing Fields',
-        'Please enter a valid NEPSE symbol, units, buying price, and target selling price.',
+        'Please enter a share, whole units, buying price and target selling price.',
       );
       return;
     }
@@ -118,71 +110,78 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
 
     try {
       setSaving(true);
-      await api.addLot({
-        symbol: cleanSym,
-        companyName: selected?.companyName,
-        sector: selected?.sector || undefined,
-        units: Math.floor(numUnits),
+      const details = {
+        units: numUnits,
         buyPrice: numBuy,
+        acquisitionType,
         purchaseDate,
         targetSellPrice: numTarget,
         stopLossPrice: stop,
-        acquisitionType,
         notes: notes.trim() || null,
         alertEnabled,
-      });
+      };
+      if (lot) await api.updateLot(lot.id, details);
+      else {
+        await api.addLot({
+          symbol: cleanSym,
+          companyName: selected?.companyName,
+          sector: selected?.sector || undefined,
+          ...details,
+        });
+      }
       onSaved();
-      resetAndClose();
     } catch (err) {
       Alert.alert('Save Failed', (err as Error).message);
-    } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent>
+    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <ScrollView style={styles.sheet} keyboardShouldPersistTaps="handled">
           <View style={styles.header}>
-            <Text style={styles.title}>Add NEPSE Share Lot</Text>
-            <TouchableOpacity onPress={resetAndClose}>
+            <Text style={styles.title}>{lot ? `Edit ${lot.symbol}` : 'Add share'}</Text>
+            <TouchableOpacity onPress={onClose}>
               <Text style={styles.closeText}>Cancel</Text>
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.label}>Search Symbol (e.g. NABIL, NTC, SHIVM)</Text>
-          <TextInput
-            style={styles.input}
-            value={query}
-            onChangeText={(t) => {
-              setQuery(t);
-              setSymbol(t.toUpperCase());
-              setSelected(null);
-            }}
-            placeholder="Search live NEPSE stocks..."
-            placeholderTextColor={COLORS.textMuted}
-            autoCapitalize="characters"
-          />
+          {lot ? null : (
+            <>
+              <Text style={styles.label}>Search Symbol (e.g. NABIL, NTC, SHIVM)</Text>
+              <TextInput
+                style={styles.input}
+                value={query}
+                onChangeText={(t) => {
+                  setQuery(t);
+                  setSelected(null);
+                }}
+                placeholder="Search live NEPSE stocks..."
+                placeholderTextColor={COLORS.textMuted}
+                autoCapitalize="characters"
+              />
 
-          {!selected && results.length > 0 ? (
-            <View style={styles.dropdown}>
-              {searching ? (
-                <ActivityIndicator color={COLORS.primary} style={{ padding: 10 }} />
+              {!selected && results.length > 0 ? (
+                <View style={styles.dropdown}>
+                  {searching ? (
+                    <ActivityIndicator color={COLORS.primary} style={{ padding: 10 }} />
+                  ) : null}
+                  {results.slice(0, 6).map((item) => (
+                    <TouchableOpacity key={item.symbol} style={styles.dropItem} onPress={() => pickSecurity(item)}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.dropSym}>{item.symbol}</Text>
+                        <Text style={styles.dropName} numberOfLines={1}>
+                          {item.companyName}
+                        </Text>
+                      </View>
+                      <Text style={styles.dropPrice}>Rs. {item.ltp}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
               ) : null}
-              {results.slice(0, 6).map((item) => (
-                <TouchableOpacity key={item.symbol} style={styles.dropItem} onPress={() => pickSecurity(item)}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.dropSym}>{item.symbol}</Text>
-                    <Text style={styles.dropName} numberOfLines={1}>
-                      {item.companyName}
-                    </Text>
-                  </View>
-                  <Text style={styles.dropPrice}>Rs. {item.ltp}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          ) : null}
+            </>
+          )}
 
           <Text style={styles.label}>How did you get them?</Text>
           <View style={styles.typeRow}>
@@ -285,7 +284,7 @@ export function AddShareModal({ visible, onClose, onSaved }: Props) {
             {saving ? (
               <ActivityIndicator color="#fff" />
             ) : (
-              <Text style={styles.saveBtnText}>Save Holding</Text>
+              <Text style={styles.saveBtnText}>{lot ? 'Save changes' : 'Save share'}</Text>
             )}
           </TouchableOpacity>
         </ScrollView>

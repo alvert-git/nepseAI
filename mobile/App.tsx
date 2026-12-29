@@ -8,6 +8,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { AiAdvisorScreen } from './src/screens/AiAdvisorScreen';
+import { AnalyzeScreen } from './src/screens/AnalyzeScreen';
 import { AlertsScreen } from './src/screens/AlertsScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -78,6 +79,7 @@ function AuthenticatedTabs() {
         tabBarIcon: ({ color, size }) => {
           const iconMap: Record<string, keyof typeof Ionicons.glyphMap> = {
             Portfolio: 'briefcase-outline',
+            Analyze: 'search-outline',
             'AI Advisor': 'sparkles-outline',
             Alerts: 'notifications-outline',
             Settings: 'settings-outline',
@@ -91,6 +93,7 @@ function AuthenticatedTabs() {
         component={PortfolioStackNavigator}
         options={{ headerShown: false }}
       />
+      <Tab.Screen name="Analyze" component={AnalyzeScreen} />
       <Tab.Screen name="AI Advisor" component={AiAdvisorScreen} />
       <Tab.Screen name="Alerts" component={AlertsScreen} />
       <Tab.Screen name="Settings" component={SettingsScreen} />

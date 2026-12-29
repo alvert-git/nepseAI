@@ -42,7 +42,7 @@ export interface PortfolioAiStrategy {
 const DISCLAIMER =
   'Educational AI insight based on your portfolio, NEPSE market snapshot, and public news—not SEBI/SEBON-registered financial advice.';
 
-const FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash'];
 
 /** Models Google has retired; saved user settings may still name them. */
 const RETIRED_MODELS = /^gemini-(1|2)\./;
@@ -64,8 +64,9 @@ export async function runWithModelFallback<T>(
   preferredModel: string,
   call: (model: string) => Promise<T>,
   delaysMs: number[] = RETRY_DELAYS_MS,
+  fallbackModels: string[] = FALLBACK_MODELS,
 ): Promise<{ data: T; modelUsed: string }> {
-  let candidates = Array.from(new Set([preferredModel, ...FALLBACK_MODELS])).filter(
+  let candidates = Array.from(new Set([preferredModel, ...fallbackModels])).filter(
     (model) => !RETIRED_MODELS.test(model),
   );
   const statuses: Array<number | null> = [];
@@ -107,8 +108,12 @@ export async function generateJsonWithGemini<T>(params: {
   prompt: string;
   /** Throws when the answer has the wrong shape, so the next model is tried. */
   validate?: (value: unknown) => T;
+  /** JSON Schema the answer must follow. */
+  schema?: object;
   /** Longest wait for one model before the next is tried. */
   timeoutMs?: number;
+  /** Try the preferred model once and nothing else. */
+  singleTry?: boolean;
 }): Promise<{ data: T; modelUsed: string }> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey });
   return runWithModelFallback(params.preferredModel || env.defaultGeminiModel, async (model) => {
@@ -117,6 +122,7 @@ export async function generateJsonWithGemini<T>(params: {
       contents: params.prompt,
       config: {
         responseMimeType: 'application/json',
+        ...(params.schema ? { responseJsonSchema: params.schema } : {}),
         httpOptions: { timeout: params.timeoutMs ?? 25_000 },
       },
     });
@@ -128,7 +134,7 @@ export async function generateJsonWithGemini<T>(params: {
       .trim();
     const parsed: unknown = JSON.parse(cleaned);
     return params.validate ? params.validate(parsed) : (parsed as T);
-  });
+  }, params.singleTry ? [] : undefined, params.singleTry ? [] : undefined);
 }
 
 export async function analyzeShareWithGemini(params: {

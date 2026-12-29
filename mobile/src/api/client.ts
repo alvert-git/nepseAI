@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import type {
   AcquisitionType,
   AdviceListItem,
+  BuyAdvice,
   CompanyIntel,
   MarketOverview,
   NepseQuote,
@@ -154,6 +155,7 @@ export const api = {
     payload: Partial<{
       units: number;
       buyPrice: number;
+      acquisitionType: AcquisitionType;
       purchaseDate: string;
       targetSellPrice: number;
       stopLossPrice: number | null;
@@ -178,6 +180,9 @@ export const api = {
 
   getShareAdvice: (symbol: string) =>
     request<ShareAdvice>(`/api/advice/${encodeURIComponent(symbol)}`),
+
+  getBuyAdvice: (symbol: string) =>
+    request<BuyAdvice>(`/api/advice/buy/${encodeURIComponent(symbol)}`),
 
   getAllAdvice: () => request<{ items: AdviceListItem[] }>('/api/advice'),
 

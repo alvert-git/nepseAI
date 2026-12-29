@@ -2,7 +2,10 @@ import { Router } from 'express';
 import { prisma } from '../db/prisma';
 import { env } from '../config/env';
 import { requireAuth } from '../middleware/auth';
-import { adviseHolding, type AdvisorSignal } from '../services/holdingAdvisor';
+import { hasBackupAi } from '../services/backupAi';
+import { adviseBuying, type BuySignal } from '../services/buyAdvisor';
+import { adviseHolding } from '../services/holdingAdvisor';
+import { getQuoteForSymbol } from '../services/nepseDataService';
 import { getCompanyIntel, type CompanyIntel } from '../services/nepseNewsService';
 import { getSavedReading, readNewsWithin, type FullNewsReading } from '../services/newsReader';
 import { asyncHandler } from '../utils/asyncHandler';
@@ -18,7 +21,7 @@ const NEWS_WAIT_MS = 20_000;
 type Share = Awaited<ReturnType<typeof buildUserPortfolioSnapshot>>['shares'][number];
 
 /** Latest signal per share, ignoring ones too old to rely on. */
-async function latestSignals(symbols: string[]): Promise<Map<string, AdvisorSignal>> {
+async function latestSignals(symbols: string[]): Promise<Map<string, BuySignal>> {
   const rows = await prisma.shareSignal.findMany({
     where: {
       symbol: { in: symbols },
@@ -30,8 +33,8 @@ async function latestSignals(symbols: string[]): Promise<Map<string, AdvisorSign
     rows.map((row) => [
       row.symbol,
       {
-        ...(row.details as unknown as Pick<AdvisorSignal, 'stopLoss' | 'sellZone' | 'reasons'>),
-        action: row.action as AdvisorSignal['action'],
+        ...(row.details as unknown as Pick<BuySignal, 'stopLoss' | 'buyZone' | 'sellZone' | 'reasons'>),
+        action: row.action as BuySignal['action'],
         asOf: row.date.toISOString().slice(0, 10),
         liquid: row.liquid,
       },
@@ -41,7 +44,7 @@ async function latestSignals(symbols: string[]): Promise<Map<string, AdvisorSign
 
 function buildAdvice(
   share: Share,
-  signal: AdvisorSignal | null,
+  signal: BuySignal | null,
   intel: CompanyIntel | null,
   news: FullNewsReading | null,
 ) {
@@ -68,6 +71,88 @@ function buildAdvice(
     news,
   };
 }
+
+/** Reads recent news with the user's Gemini key; explains the problem in words when it cannot. */
+async function readNewsForUser(
+  user: { geminiApiKey: string | null } | null,
+  intel: CompanyIntel,
+  companyName: string,
+): Promise<{ news: FullNewsReading | null; newsProblem: string | null }> {
+  if (!intel.sources.includes('ShareSansar')) {
+    return { news: null, newsProblem: 'The news website could not be reached.' };
+  }
+  try {
+    const apiKey = user?.geminiApiKey || env.defaultGeminiApiKey;
+    if (!apiKey && !hasBackupAi()) {
+      const news = await getSavedReading(intel);
+      return { news, newsProblem: news ? null : 'Add your Gemini API key in Settings so the news can be read.' };
+    }
+    const { reading, pending } = await readNewsWithin(NEWS_WAIT_MS, { intel, companyName, apiKey });
+    return {
+      news: reading,
+      newsProblem: pending ? 'The news is still being read. Check again in about a minute.' : null,
+    };
+  } catch (err) {
+    log.warn('News reading failed', { symbol: intel.symbol, error: err as Error });
+    return { news: null, newsProblem: (err as Error).message };
+  }
+}
+
+/** Percentage of shares above their 50-day average on the latest signal day. */
+async function marketStrength(): Promise<number | null> {
+  const latest = await prisma.shareSignal.aggregate({ _max: { date: true } });
+  if (!latest._max.date) return null;
+  const rows = await prisma.shareSignal.findMany({
+    where: { date: latest._max.date },
+    select: { close: true, details: true },
+  });
+  const above = rows.filter(
+    (r) => r.close > (r.details as unknown as { metrics: { sma50: number } }).metrics.sma50,
+  ).length;
+  return (above / rows.length) * 100;
+}
+
+/** Should I buy this share? Works for any listed share, owned or not. */
+router.get(
+  '/buy/:symbol',
+  asyncHandler(async (req, res) => {
+    const userId = req.user!.userId;
+    const symbol = String(req.params.symbol).toUpperCase();
+    const quote = await getQuoteForSymbol(symbol);
+    if (!quote) {
+      res.status(404).json({ error: `No market price was found for ${symbol}` });
+      return;
+    }
+    const [intel, user, signals, marketStrengthPct, owned] = await Promise.all([
+      getCompanyIntel(symbol, false),
+      prisma.user.findUnique({ where: { id: userId } }),
+      latestSignals([symbol]),
+      marketStrength(),
+      prisma.holdingLot.aggregate({ where: { userId, symbol }, _sum: { units: true } }),
+    ]);
+    const { news, newsProblem } = await readNewsForUser(user, intel, quote.companyName);
+    const signal = signals.get(symbol) ?? null;
+    res.json({
+      symbol,
+      companyName: quote.companyName,
+      quote,
+      ownedUnits: owned._sum.units ?? 0,
+      ...adviseBuying({
+        price: quote.ltp,
+        signal,
+        news,
+        fundamentals: intel.fundamentals,
+        marketStrengthPct,
+      }),
+      signal,
+      fundamentals: intel.fundamentals,
+      dividends: intel.dividends.slice(0, 3),
+      news,
+      newsProblem,
+      asOf: new Date().toISOString(),
+    });
+  }),
+);
 
 /** Quick verdicts for every share, using news that has already been read. */
 router.get(
@@ -119,27 +204,7 @@ router.get(
       return;
     }
 
-    let news: FullNewsReading | null = null;
-    let newsProblem: string | null = null;
-    const apiKey = user?.geminiApiKey || env.defaultGeminiApiKey;
-    try {
-      if (!intel.sources.includes('ShareSansar')) newsProblem = 'The news website could not be reached.';
-      else if (apiKey) {
-        const result = await readNewsWithin(NEWS_WAIT_MS, {
-          intel,
-          companyName: share.companyName,
-          apiKey,
-        });
-        news = result.reading;
-        if (result.pending) newsProblem = 'The news is still being read. Check again in about a minute.';
-      } else {
-        news = await getSavedReading(intel);
-        if (!news) newsProblem = 'Add your Gemini API key in Settings so the news can be read.';
-      }
-    } catch (err) {
-      newsProblem = (err as Error).message;
-    }
-
+    const { news, newsProblem } = await readNewsForUser(user, intel, share.companyName);
     const advice = buildAdvice(share, signals.get(symbol) ?? null, intel, news);
     const nepalDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu' }).format(new Date());
     const date = new Date(`${nepalDay}T00:00:00Z`);

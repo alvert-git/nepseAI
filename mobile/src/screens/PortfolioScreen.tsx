@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -13,7 +14,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import { triggerLocalPriceAlert } from '../services/notifications';
 import { COLORS } from '../theme';
-import type { HoldingAction, MarketOverview, PortfolioSnapshot, ShareSummary } from '../types';
+import type { HoldingAction, HoldingLotItem, MarketOverview, PortfolioSnapshot, ShareSummary } from '../types';
 import { formatPct, formatRs } from '../utils/format';
 import { AddShareModal } from './AddShareModal';
 import { ACTION_COLOR, ACTION_LABEL } from './AdviceCard';
@@ -36,6 +37,7 @@ export function PortfolioScreen({ navigation }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
+  const [editingLot, setEditingLot] = useState<HoldingLotItem | null>(null);
   const [notifiedSymbols, setNotifiedSymbols] = useState<Record<string, boolean>>({});
 
   const loadData = useCallback(
@@ -88,6 +90,46 @@ export function PortfolioScreen({ navigation }: Props) {
     setRefreshing(true);
     loadData(true);
   };
+
+  const closeForm = () => {
+    setShowAdd(false);
+    setEditingLot(null);
+  };
+
+  const editShare = (item: ShareSummary) => {
+    if (item.lots.length === 1) setEditingLot(item.lots[0]);
+    else {
+      Alert.alert(
+        `${item.symbol} has ${item.lots.length} purchases`,
+        'Open the share to choose which purchase to edit.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open', onPress: () => navigation.navigate('ShareDetail', { symbol: item.symbol }) },
+        ],
+      );
+    }
+  };
+
+  const deleteShare = (item: ShareSummary) =>
+    Alert.alert(
+      `Delete ${item.symbol}?`,
+      `This removes all ${item.totalUnits} units${item.lots.length > 1 ? ` (${item.lots.length} purchases)` : ''}. If you sold them, open the share and use Record sale instead.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              for (const lot of item.lots) await api.deleteLot(lot.id);
+            } catch (err) {
+              Alert.alert('Delete failed', (err as Error).message);
+            }
+            loadData(false);
+          },
+        },
+      ],
+    );
 
   const renderShareItem = ({ item }: { item: ShareSummary }) => {
     const dayColor = item.todaysProfitLoss >= 0 ? COLORS.primary : COLORS.danger;
@@ -186,6 +228,15 @@ export function PortfolioScreen({ navigation }: Props) {
               ]}
             />
           </View>
+        </View>
+
+        <View style={styles.cardActions}>
+          <TouchableOpacity hitSlop={8} onPress={() => editShare(item)}>
+            <Text style={styles.editText}>Edit</Text>
+          </TouchableOpacity>
+          <TouchableOpacity hitSlop={8} onPress={() => deleteShare(item)}>
+            <Text style={styles.deleteText}>Delete</Text>
+          </TouchableOpacity>
         </View>
       </TouchableOpacity>
     );
@@ -314,11 +365,16 @@ export function PortfolioScreen({ navigation }: Props) {
         }
       />
 
-      <AddShareModal
-        visible={showAdd}
-        onClose={() => setShowAdd(false)}
-        onSaved={() => loadData(true)}
-      />
+      {showAdd || editingLot ? (
+        <AddShareModal
+          lot={editingLot ?? undefined}
+          onClose={closeForm}
+          onSaved={() => {
+            closeForm();
+            loadData(true);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -372,6 +428,9 @@ const styles = StyleSheet.create({
   statLabel: { color: COLORS.textMuted, fontSize: 12 },
   statValue: { fontSize: 17, fontWeight: '700', marginTop: 2 },
   statSub: { fontSize: 12, fontWeight: '600' },
+  cardActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 24, marginTop: 12 },
+  editText: { color: COLORS.accent, fontSize: 13, fontWeight: '700' },
+  deleteText: { color: COLORS.danger, fontSize: 13, fontWeight: '700' },
   historyRow: { marginTop: 14, paddingTop: 10, borderTopWidth: 1, borderTopColor: COLORS.border },
   historyTotal: { color: COLORS.accent, fontSize: 13, fontWeight: '700', marginTop: 4 },
   sourceFootnote: { color: COLORS.textMuted, fontSize: 11, marginTop: 12 },

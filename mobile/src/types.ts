@@ -218,6 +218,28 @@ export interface ShareAdvice {
   asOf: string;
 }
 
+export type BuyAction = 'BUY' | 'WAIT' | 'AVOID';
+
+export interface BuyAdvice
+  extends Pick<ShareAdvice, 'symbol' | 'confidence' | 'headline' | 'notes' | 'signal' | 'fundamentals' | 'news' | 'newsProblem' | 'asOf'> {
+  action: BuyAction;
+  companyName: string;
+  quote: NepseQuote;
+  ownedUnits: number;
+  reasonsToBuy: string[];
+  reasonsNotToBuy: string[];
+  plan: {
+    buyLow: number;
+    buyHigh: number;
+    sellLow: number;
+    sellHigh: number;
+    stopLoss: number;
+    possibleGainPct: number;
+    possibleLossPct: number;
+  } | null;
+  dividends: CompanyIntel['dividends'];
+}
+
 export interface AdviceListItem {
   symbol: string;
   action: HoldingAction;

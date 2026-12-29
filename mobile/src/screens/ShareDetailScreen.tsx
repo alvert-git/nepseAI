@@ -6,7 +6,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -17,10 +16,12 @@ import { COLORS } from '../theme';
 import type {
   CompanyIntel,
   CompanyNewsItem,
+  HoldingLotItem,
   ShareAdvice,
   ShareSummary,
 } from '../types';
 import { formatPct, formatRs } from '../utils/format';
+import { AddShareModal } from './AddShareModal';
 import { AdviceCard } from './AdviceCard';
 import type { PortfolioStackParamList } from './PortfolioScreen';
 import { RecordModal } from './RecordModal';
@@ -42,9 +43,7 @@ export function ShareDetailScreen({ route, navigation }: Props) {
   const [recording, setRecording] = useState<'SALE' | 'DIVIDEND' | null>(null);
   const [activeTab, setActiveTab] = useState<IntelTab>('ALL');
   const [loading, setLoading] = useState(true);
-  const [editingLotId, setEditingLotId] = useState<string | null>(null);
-  const [newTargetInput, setNewTargetInput] = useState('');
-  const [newStopInput, setNewStopInput] = useState('');
+  const [editingLot, setEditingLot] = useState<HoldingLotItem | null>(null);
 
   const loadAll = useCallback(
     async (refresh = false) => {
@@ -84,28 +83,8 @@ export function ShareDetailScreen({ route, navigation }: Props) {
     }, [loadAdvice, loadAll, navigation, symbol]),
   );
 
-  const saveTargetPrice = async (lotId: string) => {
-    const val = Number(newTargetInput);
-    if (!Number.isFinite(val) || val <= 0) {
-      Alert.alert('Invalid Price', 'Enter a positive target selling price.');
-      return;
-    }
-    const stop = newStopInput.trim() ? Number(newStopInput) : null;
-    if (stop !== null && !(stop > 0 && stop < val)) {
-      Alert.alert('Invalid Price', 'The stop-loss must be below your target. Leave it empty for none.');
-      return;
-    }
-    try {
-      await api.updateLot(lotId, { targetSellPrice: val, stopLossPrice: stop });
-      setEditingLotId(null);
-      await Promise.all([loadAll(false), loadAdvice()]);
-    } catch (err) {
-      Alert.alert('Update Failed', (err as Error).message);
-    }
-  };
-
   const removeLot = (lotId: string) => {
-    Alert.alert('Delete Holding Lot', 'Remove this share lot from your portfolio?', [
+    Alert.alert('Delete this purchase?', 'If you sold these shares, use Record sale instead so your profit is counted.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -116,7 +95,7 @@ export function ShareDetailScreen({ route, navigation }: Props) {
             if ((share?.lots.length ?? 0) <= 1) {
               navigation.goBack();
             } else {
-              await loadAll(false);
+              await Promise.all([loadAll(false), loadAdvice()]);
             }
           } catch (err) {
             Alert.alert('Delete Failed', (err as Error).message);
@@ -216,6 +195,18 @@ export function ShareDetailScreen({ route, navigation }: Props) {
         />
       ) : null}
 
+      {editingLot ? (
+        <AddShareModal
+          lot={editingLot}
+          onClose={() => setEditingLot(null)}
+          onSaved={() => {
+            setEditingLot(null);
+            loadAll(false);
+            loadAdvice();
+          }}
+        />
+      ) : null}
+
       {/* Lots & NEPSE Fee/Tax Breakdown */}
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Your Lots &amp; NEPSE Tax Breakdown</Text>
@@ -247,55 +238,14 @@ export function ShareDetailScreen({ route, navigation }: Props) {
               Stop-loss: {lot.stopLossPrice ? formatRs(lot.stopLossPrice) : 'not set'}
             </Text>
 
-            {editingLotId === lot.id ? (
-              <View style={styles.editRow}>
-                <TextInput
-                  style={styles.editInput}
-                  value={newTargetInput}
-                  onChangeText={setNewTargetInput}
-                  keyboardType="decimal-pad"
-                  placeholder="Target Rs."
-                  placeholderTextColor={COLORS.textMuted}
-                />
-                <TextInput
-                  style={styles.editInput}
-                  value={newStopInput}
-                  onChangeText={setNewStopInput}
-                  keyboardType="decimal-pad"
-                  placeholder="Stop-loss Rs."
-                  placeholderTextColor={COLORS.textMuted}
-                />
-                <TouchableOpacity
-                  style={styles.smallBtn}
-                  onPress={() => saveTargetPrice(lot.id)}
-                >
-                  <Text style={styles.smallBtnText}>Save</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.smallBtnOutline}
-                  onPress={() => setEditingLotId(null)}
-                >
-                  <Text style={styles.smallBtnOutlineText}>Cancel</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.lotActions}>
-                <TouchableOpacity
-                  onPress={() => {
-                    setEditingLotId(lot.id);
-                    setNewTargetInput(String(lot.targetSellPrice));
-                    setNewStopInput(lot.stopLossPrice ? String(lot.stopLossPrice) : '');
-                  }}
-                >
-                  <Text style={styles.linkAction}>Edit target and stop-loss</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => removeLot(lot.id)}>
-                  <Text style={[styles.linkAction, { color: COLORS.danger }]}>
-                    Delete Lot
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
+            <View style={styles.lotActions}>
+              <TouchableOpacity onPress={() => setEditingLot(lot)}>
+                <Text style={styles.linkAction}>Edit</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => removeLot(lot.id)}>
+                <Text style={[styles.linkAction, { color: COLORS.danger }]}>Delete</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         ))}
       </View>
@@ -446,32 +396,6 @@ const styles = StyleSheet.create({
   lotMeta: { color: COLORS.textMuted, fontSize: 12, marginTop: 4 },
   lotActions: { flexDirection: 'row', gap: 16, marginTop: 8 },
   linkAction: { color: COLORS.accent, fontWeight: '700', fontSize: 13 },
-  editRow: { flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'center' },
-  editInput: {
-    flex: 1,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    color: COLORS.text,
-  },
-  smallBtn: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  smallBtnText: { color: '#fff', fontWeight: '700', fontSize: 12 },
-  smallBtnOutline: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  smallBtnOutlineText: { color: COLORS.textMuted, fontSize: 12 },
   filterRow: { flexDirection: 'row', gap: 6, marginTop: 10, marginBottom: 10 },
   filterPill: {
     paddingHorizontal: 10,

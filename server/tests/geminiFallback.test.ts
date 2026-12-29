@@ -24,7 +24,7 @@ test('retired models are never called and other models are not retried after a p
     }, [0, 0]),
     /Check your Gemini API key/,
   );
-  assert.deepEqual(called, ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+  assert.deepEqual(called, ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash']);
 });
 
 test('users see a readable message instead of the raw provider error', async () => {

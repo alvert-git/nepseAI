@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { env } from '../config/env';
 import { createLogger } from '../utils/logger';
+import { askBackupAi, hasBackupAi } from './backupAi';
 import { generateJsonWithGemini } from './geminiService';
 import type { NewsReading } from './holdingAdvisor';
 import { fetchArticleText, type CompanyIntel, type CompanyNewsItem } from './nepseNewsService';
@@ -35,6 +36,30 @@ const responseSchema = z.object({
     z.object({ index: z.number().int(), impact: z.enum(['GOOD', 'BAD', 'NEUTRAL']), why: z.string() }),
   ),
 });
+
+const impactEnum = { type: 'string', enum: ['GOOD', 'BAD', 'NEUTRAL'] };
+const jsonSchema = {
+  type: 'object',
+  properties: {
+    mood: { type: 'string', enum: ['GOOD', 'BAD', 'MIXED', 'NEUTRAL'] },
+    seriousBadNews: { type: 'boolean' },
+    summary: { type: 'string' },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { index: { type: 'integer' }, impact: impactEnum, why: { type: 'string' } },
+        required: ['index', 'impact', 'why'],
+      },
+    },
+  },
+  required: ['mood', 'seriousBadNews', 'summary', 'items'],
+};
+
+/** Some models wrap the answer in a one-item list. */
+export function parseReading(value: unknown) {
+  return responseSchema.parse(Array.isArray(value) && value.length === 1 ? value[0] : value);
+}
 
 export function recentItems(intel: CompanyIntel, now: Date = new Date()): CompanyNewsItem[] {
   const oldest = now.getTime() - RECENT_DAYS * 86_400_000;
@@ -93,7 +118,25 @@ export async function readNewsWithin(
   }
 }
 
-/** Gemini reads public news only. Nothing about the user's holdings is sent. */
+/** Fast Gemini model first, then the backups, then every Gemini model with retries. */
+async function askAi(prompt: string, apiKey: string) {
+  const gemini = { apiKey, preferredModel: NEWS_MODEL, prompt, schema: jsonSchema, validate: parseReading };
+  if (hasBackupAi()) {
+    if (apiKey) {
+      try {
+        return (await generateJsonWithGemini({ ...gemini, timeoutMs: 12_000, singleTry: true })).data;
+      } catch {
+        // Already logged; try the backups.
+      }
+    }
+    const answer = await askBackupAi(prompt, parseReading);
+    if (answer) return answer;
+  }
+  if (!apiKey) throw new Error('The news could not be read right now. Please try again later.');
+  return (await generateJsonWithGemini(gemini)).data;
+}
+
+/** The AI reads public news only. Nothing about the user's holdings is sent. */
 export async function readNews(params: {
   intel: CompanyIntel;
   companyName: string;
@@ -126,7 +169,8 @@ Rules:
 - Today is ${new Date().toISOString().slice(0, 10)}. News older than 60 days matters only if its effect is likely still ongoing, such as a rating downgrade or a legal case. Mention its date.
 - Use only what the news says. Do not add facts, prices or predictions.
 - Do not say whether to buy, sell or hold.
-- seriousBadNews is true only for things such as fraud, regulator action against ${intel.symbol}, licence problems, a default-level credit rating, loan default, trading suspension, or a very large fall in profit.
+- seriousBadNews is true only for things such as fraud, regulator action against ${intel.symbol}, licence problems, loan default, trading suspension, or a very large fall in profit.
+- A credit rating of B+, B, B-, C or D for ${intel.symbol} itself, or any rating described as high risk of default, always means seriousBadNews is true, unless later news shows it was raised. BB or higher does not.
 - Write simple English.
 
 Return JSON only:
@@ -137,13 +181,7 @@ Return JSON only:
   "items": [{ "index": number, "impact": "GOOD" | "BAD" | "NEUTRAL", "why": "one short sentence" }]
 }`;
 
-  const { data } = await generateJsonWithGemini<unknown>({
-    apiKey: params.apiKey,
-    preferredModel: NEWS_MODEL,
-    prompt,
-    validate: (value) => responseSchema.parse(value),
-  });
-  const parsed = data as z.infer<typeof responseSchema>;
+  const parsed = await askAi(prompt, params.apiKey);
   const byIndex = new Map(parsed.items.map((i) => [i.index, i]));
   const reading: FullNewsReading = {
     mood: parsed.mood,
